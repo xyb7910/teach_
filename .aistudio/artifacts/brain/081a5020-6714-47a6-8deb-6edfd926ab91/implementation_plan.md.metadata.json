@@ -1,0 +1,6 @@
+{
+  "summary": "Implementation plan for the third sub-page '比赛考级训练追踪' (Competition & Grading Exam Training Tracker) with multi-level table uploads, strict completion-ID anchoring, multi-level per-student mapping with primary target level, per-student follow-up timeline, next-follow-up reminders, exam countdown, bottleneck problem detection, and pre-exam sprint checklists.",
+  "updatedAt": "2026-12-05T04:06:01.912246620Z",
+  "requestFeedback": true,
+  "userFacing": true
+}

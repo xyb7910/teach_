@@ -1,0 +1,1321 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type * as echarts from 'echarts';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Download,
+  FileSpreadsheet,
+  ImageDown,
+  Kanban,
+  Plus,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Star,
+  Table2,
+  X,
+} from 'lucide-react';
+import {
+  FOLLOW_UP_DEFS,
+  type CourseStatus,
+  type FollowUpStatus,
+  type RiskLevel,
+} from '../types/dashboard';
+import type { DashboardStore } from '../hooks/useDashboardStore';
+import {
+  aggregateWeeklyStudents,
+  dedupeCompletionRecords,
+  escapeHtml,
+  evaluateStudentRisk,
+  getAllClasses,
+  getAllWeeks,
+  RISK_META,
+  weekRange,
+} from '../utils/analytics';
+import { exportAllDataXlsx, exportCompletionXlsx } from '../utils/parsers';
+import { exportElementAsPng } from '../utils/exportImage';
+import { EChartBox } from './EChartBox';
+
+interface CompletionViewProps {
+  store: DashboardStore;
+  onOpenStudentDrawer: (studentId: string, weekKey?: string) => void;
+  onOpenDataHub: () => void;
+}
+
+const STATUS_COLORS: Record<
+  CourseStatus,
+  { text: string; bg: string; hex: string; dot: string; row: string; card: string }
+> = {
+  已完课: {
+    text: 'text-emerald-700',
+    bg: 'bg-emerald-50',
+    hex: '#16A34A',
+    dot: 'bg-emerald-500',
+    row: 'bg-emerald-50/45 hover:bg-emerald-100/55',
+    card: 'bg-emerald-50/55 border-emerald-200/80',
+  },
+  到课未完课: {
+    text: 'text-amber-700',
+    bg: 'bg-amber-50',
+    hex: '#D97706',
+    dot: 'bg-amber-500',
+    row: 'bg-amber-50/70 hover:bg-amber-100/70',
+    card: 'bg-amber-50/65 border-amber-200/80',
+  },
+  未到课: {
+    text: 'text-rose-700',
+    bg: 'bg-rose-50',
+    hex: '#DC2626',
+    dot: 'bg-rose-500',
+    row: 'bg-rose-50/75 hover:bg-rose-100/75',
+    card: 'bg-rose-50/65 border-rose-200/80',
+  },
+};
+
+const FOLLOW_UP_SELECT_TONES: Record<FollowUpStatus, string> = {
+  待跟进: 'bg-rose-50 border-rose-200 text-rose-700 font-medium',
+  已联系: 'bg-blue-50 border-blue-200 text-blue-700 font-medium',
+  原因已确认: 'bg-amber-50 border-amber-200 text-amber-700 font-medium',
+  已安排补课: 'bg-violet-50 border-violet-200 text-violet-700 font-medium',
+  已补课完成: 'bg-emerald-50 border-emerald-200 text-emerald-700 font-medium',
+  暂停跟进: 'bg-slate-100 border-slate-300 text-slate-600 font-medium',
+  无需跟进: 'bg-emerald-50/80 border-emerald-200 text-emerald-700 font-medium',
+};
+
+export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub }: CompletionViewProps) {
+  const [sourceFilter, setSourceFilter] = useState<string>('all');
+  const [selectedWeek, setSelectedWeek] = useState<string>('');
+  const [classFilter, setClassFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | CourseStatus>('all');
+  const [riskFilter, setRiskFilter] = useState<'all' | RiskLevel>('all');
+  const [followFilter, setFollowFilter] = useState<'all' | 'marked' | FollowUpStatus>('all');
+  const [reasonFilter, setReasonFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [onlyNeedFollow, setOnlyNeedFollow] = useState<boolean>(false);
+  const [onlyFocused, setOnlyFocused] = useState<boolean>(false);
+  const [viewMode, setViewMode] = useState<'table' | 'kanban'>('table');
+  const [newTagName, setNewTagName] = useState<string>('');
+  const [addingTag, setAddingTag] = useState<boolean>(false);
+  const [exportingImg, setExportingImg] = useState<boolean>(false);
+  const captureRef = useRef<HTMLDivElement | null>(null);
+
+  const scopedRecords = useMemo(() => {
+    if (sourceFilter === 'all') return store.allCompletionRecords;
+    const found = store.completionSources.find((s) => s.id === sourceFilter);
+    return found ? dedupeCompletionRecords(found.records) : store.allCompletionRecords;
+  }, [sourceFilter, store.allCompletionRecords, store.completionSources]);
+
+  const weeks = useMemo(() => getAllWeeks(scopedRecords), [scopedRecords]);
+  const classes = useMemo(() => getAllClasses(scopedRecords), [scopedRecords]);
+  const prevSourceSigRef = useRef<string>('');
+
+  useEffect(() => {
+    if (sourceFilter !== 'all' && !store.completionSources.some((s) => s.id === sourceFilter)) {
+      setSourceFilter('all');
+    }
+  }, [sourceFilter, store.completionSources]);
+
+  useEffect(() => {
+    if (classFilter !== 'all' && classes.length > 0 && !classes.includes(classFilter)) {
+      setClassFilter('all');
+    }
+  }, [classFilter, classes]);
+
+  useEffect(() => {
+    if (!weeks.length) {
+      setSelectedWeek('');
+      return;
+    }
+    const sourceSig = store.completionSources.map((s) => s.id).join('|');
+    const sourceChanged = prevSourceSigRef.current !== sourceSig;
+    prevSourceSigRef.current = sourceSig;
+
+    if (sourceChanged && store.completionSources.length > 0) {
+      const newestSource = store.completionSources[store.completionSources.length - 1];
+      const newestWeeks = getAllWeeks(newestSource.records);
+      if (newestWeeks.length) {
+        setSelectedWeek(newestWeeks[newestWeeks.length - 1]);
+        return;
+      }
+    }
+    if (!selectedWeek || !weeks.includes(selectedWeek)) {
+      setSelectedWeek(weeks[weeks.length - 1]);
+    }
+  }, [weeks, selectedWeek, store.completionSources]);
+
+  const activeWeek = (selectedWeek && weeks.includes(selectedWeek) ? selectedWeek : weeks[weeks.length - 1]) || '';
+
+  const allWeekStudents = useMemo(
+    () =>
+      activeWeek
+        ? aggregateWeeklyStudents(
+            scopedRecords,
+            activeWeek,
+            store.followUps,
+            store.reasons,
+            store.reasonTags,
+            store.followMeta
+          )
+        : [],
+    [scopedRecords, activeWeek, store.followUps, store.reasons, store.reasonTags, store.followMeta]
+  );
+
+  // Students scoped by class (for top visual charts & KPIs)
+  const classScopedStudents = useMemo(() => {
+    if (classFilter === 'all') return allWeekStudents;
+    return allWeekStudents.filter((s) => s.class_id === classFilter);
+  }, [allWeekStudents, classFilter]);
+
+  const ojStudentMap = useMemo(
+    () => new Map(store.ojAnalytics.students.map((s) => [s.student_id, s])),
+    [store.ojAnalytics.students]
+  );
+  const hasOjData = store.ojAnalytics.problems.length > 0;
+
+  const studentRiskMap = useMemo(() => {
+    const map = new Map<
+      string,
+      { risk_level: RiskLevel; risk_score: number; risk_reasons: string[]; focused: boolean }
+    >();
+    classScopedStudents.forEach((s) => {
+      const oj = ojStudentMap.get(s.student_id);
+      const focused = Boolean(store.ojNotes[s.student_id]?.focused);
+      const risk = evaluateStudentRisk({
+        courseStatus: s.weekly_status,
+        completionRate: oj ? oj.completion_rate : s.overall_completion_rate,
+        hasOjData,
+        ojMatched: oj ? oj.match_type !== '无OJ记录' : false,
+        ojAttempt: oj?.attempt ?? 0,
+        ojAcRate: oj?.ac_rate ?? 0,
+        ojCheatCount: oj?.cheat_count ?? 0,
+      });
+      map.set(s.key, { ...risk, focused });
+    });
+    return map;
+  }, [classScopedStudents, ojStudentMap, hasOjData, store.ojNotes]);
+
+  const filteredStudents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = classScopedStudents.filter((s) => {
+      const meta = studentRiskMap.get(s.key);
+      if (statusFilter !== 'all' && s.weekly_status !== statusFilter) return false;
+      if (riskFilter !== 'all' && meta?.risk_level !== riskFilter) return false;
+      if (onlyNeedFollow && s.weekly_status === '已完课') return false;
+      if (onlyFocused && !meta?.focused) return false;
+      if (followFilter === 'marked' && s.follow_up_status === '待跟进') return false;
+      if (followFilter !== 'all' && followFilter !== 'marked' && s.follow_up_status !== followFilter) return false;
+      if (reasonFilter !== 'all' && !s.reason_tags.includes(reasonFilter)) return false;
+      if (q) {
+        const hay = `${s.student_id} ${s.student_name} ${s.class_id} ${s.missing_courses} ${s.course_remark} ${s.reason_tags.join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    // Priority order: 🌟 starred students ALWAYS first -> risk score descending -> class & ID
+    return list.slice().sort((a, b) => {
+      const ra = studentRiskMap.get(a.key);
+      const rb = studentRiskMap.get(b.key);
+      const fa = ra?.focused ? 1 : 0;
+      const fb = rb?.focused ? 1 : 0;
+      if (fa !== fb) return fb - fa;
+      const sa = ra?.risk_score ?? 0;
+      const sb = rb?.risk_score ?? 0;
+      if (sa !== sb) return sb - sa;
+      return (
+        a.class_id.localeCompare(b.class_id, 'zh-CN', { numeric: true }) ||
+        a.student_id.localeCompare(b.student_id, 'zh-CN', { numeric: true })
+      );
+    });
+  }, [
+    classScopedStudents,
+    studentRiskMap,
+    statusFilter,
+    riskFilter,
+    onlyNeedFollow,
+    onlyFocused,
+    followFilter,
+    reasonFilter,
+    searchQuery,
+  ]);
+
+  // KPI metrics for current week + class filter
+  const kpi = useMemo(() => {
+    const total = classScopedStudents.length;
+    const done = classScopedStudents.filter((s) => s.weekly_status === '已完课').length;
+    const partial = classScopedStudents.filter((s) => s.weekly_status === '到课未完课').length;
+    const absent = classScopedStudents.filter((s) => s.weekly_status === '未到课').length;
+    const needFollow = partial + absent;
+    const markedFollow = classScopedStudents.filter(
+      (s) => s.weekly_status !== '已完课' && s.follow_up_status !== '待跟进'
+    ).length;
+    const rate = total > 0 ? (done / total) * 100 : 0;
+    const followRate = needFollow > 0 ? (markedFollow / needFollow) * 100 : 100;
+    return { total, done, partial, absent, needFollow, markedFollow, rate, followRate };
+  }, [classScopedStudents]);
+
+  // Chart 1: Three-state completion donut
+  const donutOption = useMemo<echarts.EChartsOption>(
+    () => ({
+      tooltip: {
+        trigger: 'item',
+        formatter: '{b}: {c} 人 ({d}%)',
+      },
+      legend: {
+        bottom: 0,
+        itemWidth: 10,
+        itemHeight: 10,
+        textStyle: { color: '#475569', fontSize: 12 },
+      },
+      series: [
+        {
+          name: '完课状态',
+          type: 'pie',
+          radius: ['54%', '78%'],
+          center: ['50%', '44%'],
+          avoidLabelOverlap: true,
+          itemStyle: { borderColor: '#FFFFFF', borderWidth: 2 },
+          label: { show: false },
+          emphasis: { scale: true, scaleSize: 4 },
+          data: [
+            { value: kpi.done, name: '已完课', itemStyle: { color: '#16A34A' } },
+            { value: kpi.partial, name: '到课未完课', itemStyle: { color: '#D97706' } },
+            { value: kpi.absent, name: '未到课', itemStyle: { color: '#DC2626' } },
+          ],
+        },
+      ],
+      graphic: [
+        {
+          type: 'text',
+          left: 'center',
+          top: '36%',
+          style: {
+            text: `${kpi.rate.toFixed(1)}%`,
+            fill: '#0F172A',
+            fontSize: 22,
+            fontWeight: 700,
+            fontFamily: 'JetBrains Mono, monospace',
+          },
+        },
+        {
+          type: 'text',
+          left: 'center',
+          top: '48%',
+          style: {
+            text: '本周完课率',
+            fill: '#64748B',
+            fontSize: 11,
+          },
+        },
+      ],
+    }),
+    [kpi]
+  );
+
+  // Chart 2: Multi-week stacked status + completion rate curve
+  const trendOption = useMemo<echarts.EChartsOption>(() => {
+    const weekStats = weeks.map((wk) => {
+      const list = aggregateWeeklyStudents(
+        scopedRecords.filter((r) => classFilter === 'all' || r.class_id === classFilter),
+        wk,
+        store.followUps,
+        store.reasons,
+        store.reasonTags,
+        store.followMeta
+      );
+      const done = list.filter((x) => x.weekly_status === '已完课').length;
+      const part = list.filter((x) => x.weekly_status === '到课未完课').length;
+      const abs = list.filter((x) => x.weekly_status === '未到课').length;
+      const rate = list.length ? +((done / list.length) * 100).toFixed(1) : 0;
+      return { wk, label: weekRange(wk).short, done, part, abs, rate };
+    });
+
+    return {
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow' },
+      },
+      legend: {
+        bottom: 0,
+        itemWidth: 10,
+        itemHeight: 10,
+        textStyle: { color: '#475569', fontSize: 11 },
+      },
+      grid: { top: 22, left: 36, right: 42, bottom: 38 },
+      xAxis: {
+        type: 'category',
+        data: weekStats.map((x) => x.label),
+        axisLine: { lineStyle: { color: '#CBD5E1' } },
+        axisLabel: { color: '#475569', fontSize: 11 },
+      },
+      yAxis: [
+        {
+          type: 'value',
+          name: '人数',
+          nameTextStyle: { color: '#64748B', fontSize: 11 },
+          splitLine: { lineStyle: { color: '#F1F5F9' } },
+          axisLabel: { color: '#64748B', fontSize: 11 },
+        },
+        {
+          type: 'value',
+          name: '完课率',
+          min: 0,
+          max: 100,
+          nameTextStyle: { color: '#64748B', fontSize: 11 },
+          splitLine: { show: false },
+          axisLabel: { color: '#64748B', fontSize: 11, formatter: '{value}%' },
+        },
+      ],
+      series: [
+        {
+          name: '已完课',
+          type: 'bar',
+          stack: 'status',
+          barMaxWidth: 26,
+          itemStyle: { color: '#16A34A' },
+          data: weekStats.map((x) => ({
+            value: x.done,
+            weekKey: x.wk,
+            itemStyle: { opacity: x.wk === activeWeek ? 1 : 0.72 },
+          })),
+        },
+        {
+          name: '到课未完课',
+          type: 'bar',
+          stack: 'status',
+          barMaxWidth: 26,
+          itemStyle: { color: '#D97706' },
+          data: weekStats.map((x) => ({
+            value: x.part,
+            weekKey: x.wk,
+            itemStyle: { opacity: x.wk === activeWeek ? 1 : 0.72 },
+          })),
+        },
+        {
+          name: '未到课',
+          type: 'bar',
+          stack: 'status',
+          barMaxWidth: 26,
+          itemStyle: { color: '#DC2626', borderRadius: [3, 3, 0, 0] },
+          data: weekStats.map((x) => ({
+            value: x.abs,
+            weekKey: x.wk,
+            itemStyle: { opacity: x.wk === activeWeek ? 1 : 0.72 },
+          })),
+        },
+        {
+          name: '完课率(%)',
+          type: 'line',
+          yAxisIndex: 1,
+          smooth: true,
+          symbolSize: 7,
+          lineStyle: { color: '#2563EB', width: 2.5 },
+          itemStyle: { color: '#2563EB' },
+          data: weekStats.map((x) => ({ value: x.rate, weekKey: x.wk })),
+        },
+      ],
+    };
+  }, [weeks, scopedRecords, classFilter, store.followUps, store.reasons, store.reasonTags, store.followMeta, activeWeek]);
+
+  // Chart 3: Class comparison horizontal stacked percentage bar
+  const classOption = useMemo<echarts.EChartsOption>(() => {
+    const classStats = classes.map((cls) => {
+      const list = allWeekStudents.filter((s) => s.class_id === cls);
+      const n = list.length || 1;
+      const done = list.filter((s) => s.weekly_status === '已完课').length;
+      const part = list.filter((s) => s.weekly_status === '到课未完课').length;
+      const abs = list.filter((s) => s.weekly_status === '未到课').length;
+      return {
+        cls,
+        total: list.length,
+        donePct: +((done / n) * 100).toFixed(1),
+        partPct: +((part / n) * 100).toFixed(1),
+        absPct: +((abs / n) * 100).toFixed(1),
+      };
+    });
+
+    return {
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow' },
+        formatter: (params: unknown) => {
+          const arr = Array.isArray(params) ? params : [];
+          if (!arr.length) return '';
+          const cls = escapeHtml(arr[0].name);
+          const lines = arr.map((p: { marker: string; seriesName: string; value: number }) => `${p.marker}${escapeHtml(p.seriesName)}: ${escapeHtml(p.value)}%`);
+          return `<div style="font-weight:600;margin-bottom:4px">班级 ${cls}</div>${lines.join('<br/>')}`;
+        },
+      },
+      grid: { top: 12, left: 74, right: 20, bottom: 26 },
+      xAxis: {
+        type: 'value',
+        max: 100,
+        axisLabel: { color: '#64748B', fontSize: 11, formatter: '{value}%' },
+        splitLine: { lineStyle: { color: '#F1F5F9' } },
+      },
+      yAxis: {
+        type: 'category',
+        data: classStats.map((c) => c.cls),
+        axisLine: { lineStyle: { color: '#CBD5E1' } },
+        axisLabel: { color: '#0F172A', fontSize: 12, fontWeight: 500 },
+      },
+      series: [
+        { name: '已完课', type: 'bar', stack: 'cls', barMaxWidth: 20, itemStyle: { color: '#16A34A' }, data: classStats.map((c) => c.donePct) },
+        { name: '到课未完课', type: 'bar', stack: 'cls', barMaxWidth: 20, itemStyle: { color: '#D97706' }, data: classStats.map((c) => c.partPct) },
+        { name: '未到课', type: 'bar', stack: 'cls', barMaxWidth: 20, itemStyle: { color: '#DC2626', borderRadius: [0, 3, 3, 0] }, data: classStats.map((c) => c.absPct) },
+      ],
+    };
+  }, [classes, allWeekStudents]);
+
+  // Reason tag counts for current week + class
+  const reasonTagCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    classScopedStudents.forEach((s) => {
+      s.reason_tags.forEach((t) => map.set(t, (map.get(t) || 0) + 1));
+    });
+    return map;
+  }, [classScopedStudents]);
+
+  // Follow-up status distribution across all scoped students (completed auto-marked as '无需跟进')
+  const followUpCounts = useMemo(() => {
+    const map = new Map<FollowUpStatus, number>();
+    FOLLOW_UP_DEFS.forEach((f) => map.set(f.name, 0));
+    classScopedStudents.forEach((s) => {
+      map.set(s.follow_up_status, (map.get(s.follow_up_status) || 0) + 1);
+    });
+    return map;
+  }, [classScopedStudents]);
+
+  const resetFilters = () => {
+    setClassFilter('all');
+    setStatusFilter('all');
+    setRiskFilter('all');
+    setFollowFilter('all');
+    setReasonFilter('all');
+    setSearchQuery('');
+    setOnlyNeedFollow(false);
+    setOnlyFocused(false);
+  };
+
+  // Empty State
+  if (!store.allCompletionRecords.length) {
+    return (
+      <div className="max-w-5xl mx-auto px-6 py-16">
+        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center">
+          <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto mb-4">
+            <FileSpreadsheet className="w-6 h-6" />
+          </div>
+          <h1 className="text-xl font-bold text-slate-900 mb-2">尚未导入课程完课表格</h1>
+          <p className="text-sm text-slate-600 max-w-xl mx-auto mb-6 leading-relaxed">
+            上传原始完课 Excel、中间数据表或原版 JSON 备份后，系统会自动按「未到课 / 到课未完课 / 已完课」生成多维图表，并将完课表中的学生 ID 锁定为 OJ 训练页的唯一统计基准。
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={onOpenDataHub}
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              导入完课表格
+            </button>
+            <button
+              type="button"
+              onClick={store.loadSampleData}
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4 text-blue-600" />
+              载入示例教研数据预览
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const handleExportImage = async () => {
+    if (!captureRef.current || exportingImg) return;
+    setExportingImg(true);
+    try {
+      await exportElementAsPng(captureRef.current, `课程完课看板_${activeWeek || '全量'}.png`);
+      store.showToast('课程完课看板图片（高清 PNG）已导出');
+    } catch {
+      store.showToast('图片导出失败，请重试或缩小筛选范围后再导出');
+    } finally {
+      setExportingImg(false);
+    }
+  };
+
+  const handleExportAllExcel = () => {
+    exportAllDataXlsx({
+      allCompletionRecords: store.allCompletionRecords,
+      anchoredRoster: store.anchoredRoster,
+      followUps: store.followUps,
+      reasons: store.reasons,
+      reasonTags: store.reasonTags,
+      followMeta: store.followMeta,
+      ojSources: store.ojSources,
+      activeOjSource: store.activeOjSource,
+      ojNotes: store.ojNotes,
+      examAnalytics: store.examAnalytics,
+    });
+    store.showToast('全量教学数据 Excel（含完课、OJ 与比赛考级）已导出');
+  };
+
+  return (
+    <div ref={captureRef} className="max-w-[1440px] mx-auto px-6 py-6 space-y-6 bg-[#F8FAFC]">
+      {/* Workspace context header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">课程完课分析</h1>
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+            <span>当前周次 {activeWeek ? weekRange(activeWeek).full : '—'}</span>
+            <span aria-hidden="true">·</span>
+            <span>完课表在班学员 {store.anchoredRoster.length} 人</span>
+            <span aria-hidden="true">·</span>
+            <span>本周记录 {classScopedStudents.length} 人</span>
+            <span aria-hidden="true">·</span>
+            <span>已锁定为 OJ 训练唯一统计名单</span>
+          </div>
+        </div>
+
+        <div data-export-ignore="true" className="no-print flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportImage}
+            disabled={exportingImg}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <ImageDown className="w-3.5 h-3.5" />
+            {exportingImg ? '生成图片中…' : '导出图片'}
+          </button>
+          <button
+            type="button"
+            onClick={() => exportCompletionXlsx(filteredStudents, activeWeek)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            导出当前筛选 Excel
+          </button>
+          <button
+            type="button"
+            onClick={handleExportAllExcel}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            导出全部数据 Excel
+          </button>
+        </div>
+      </div>
+
+      {/* 6-column KPI strip */}
+      <section className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4" aria-label="完课核心指标">
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
+          <div className="text-xs font-medium text-slate-500">本周完课率</div>
+          <div className="mt-2 text-2xl font-bold font-mono tabular-nums text-blue-600">
+            {kpi.rate.toFixed(1)}%
+          </div>
+          <div className="mt-1 text-xs text-slate-500 tabular-nums">
+            共 {kpi.total} 名在班学员
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setStatusFilter((cur) => (cur === '已完课' ? 'all' : '已完课'))}
+          className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer ${
+            statusFilter === '已完课' ? 'border-emerald-500 ring-1 ring-emerald-500' : 'border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>已完课学员</span>
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+          </div>
+          <div className="mt-2 text-2xl font-bold font-mono tabular-nums text-emerald-600">
+            {kpi.done}
+          </div>
+          <div className="mt-1 text-xs text-slate-500 tabular-nums">
+            占比 {kpi.total ? ((kpi.done / kpi.total) * 100).toFixed(1) : '0.0'}%
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStatusFilter((cur) => (cur === '到课未完课' ? 'all' : '到课未完课'))}
+          className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer ${
+            statusFilter === '到课未完课' ? 'border-amber-500 ring-1 ring-amber-500' : 'border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>到课未完课</span>
+            <Clock className="w-3.5 h-3.5 text-amber-600" />
+          </div>
+          <div className="mt-2 text-2xl font-bold font-mono tabular-nums text-amber-600">
+            {kpi.partial}
+          </div>
+          <div className="mt-1 text-xs text-slate-500 tabular-nums">
+            需补齐缺失环节
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStatusFilter((cur) => (cur === '未到课' ? 'all' : '未到课'))}
+          className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer ${
+            statusFilter === '未到课' ? 'border-rose-500 ring-1 ring-rose-500' : 'border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>未到课学员</span>
+            <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
+          </div>
+          <div className="mt-2 text-2xl font-bold font-mono tabular-nums text-rose-600">
+            {kpi.absent}
+          </div>
+          <div className="mt-1 text-xs text-slate-500 tabular-nums">
+            优先联系确认原因
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setOnlyNeedFollow((v) => !v)}
+          className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer ${
+            onlyNeedFollow ? 'border-blue-500 ring-1 ring-blue-500' : 'border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <div className="text-xs font-medium text-slate-500">需跟进人数</div>
+          <div className="mt-2 text-2xl font-bold font-mono tabular-nums text-slate-900">
+            {kpi.needFollow}
+          </div>
+          <div className="mt-1 text-xs text-slate-500">
+            {onlyNeedFollow ? '已开启仅看需跟进' : '点击一键筛出'}
+          </div>
+        </button>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
+          <div className="text-xs font-medium text-slate-500">跟进处理进度</div>
+          <div className="mt-2 text-2xl font-bold font-mono tabular-nums text-slate-900">
+            {kpi.followRate.toFixed(0)}%
+          </div>
+          <div className="mt-1.5 w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+            <div
+              className="h-full bg-blue-600 transition-all duration-300"
+              style={{ width: `${Math.min(100, kpi.followRate)}%` }}
+            />
+          </div>
+          <div className="mt-1 text-xs text-slate-500 tabular-nums">
+            已处理 {kpi.markedFollow} / {kpi.needFollow}
+          </div>
+        </div>
+      </section>
+
+      {/* Visualization Panel: 3 charts + follow-up/reason breakdown */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5" aria-label="完课多维可视化">
+        <div className="lg:col-span-3 bg-white border border-slate-200 rounded-xl p-5">
+          <div className="flex items-center justify-between mb-2">
+            <h2 className="text-sm font-semibold text-slate-900">本周三态构成</h2>
+            <span className="text-xs text-slate-400">点击切片筛选</span>
+          </div>
+          <EChartBox
+            option={donutOption}
+            height={230}
+            onChartClick={(p) => {
+              const name = p.name as CourseStatus;
+              if (name === '已完课' || name === '到课未完课' || name === '未到课') {
+                setStatusFilter((cur) => (cur === name ? 'all' : name));
+              }
+            }}
+          />
+        </div>
+
+        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5">
+          <div className="flex items-center justify-between mb-2">
+            <h2 className="text-sm font-semibold text-slate-900">周次完课趋势与三态堆叠</h2>
+            <span className="text-xs text-slate-400">点击柱体切换周次</span>
+          </div>
+          <EChartBox
+            option={trendOption}
+            height={230}
+            onChartClick={(p) => {
+              const data = p.data as { weekKey?: string } | undefined;
+              if (data?.weekKey) setSelectedWeek(data.weekKey);
+            }}
+          />
+        </div>
+
+        <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-5">
+          <div className="flex items-center justify-between mb-2">
+            <h2 className="text-sm font-semibold text-slate-900">班级完课率横向对比</h2>
+            <span className="text-xs text-slate-400">点击班级筛选</span>
+          </div>
+          <EChartBox
+            option={classOption}
+            height={230}
+            onChartClick={(p) => {
+              if (p.name) {
+                setClassFilter((cur) => (cur === p.name ? 'all' : String(p.name)));
+              }
+            }}
+          />
+        </div>
+      </section>
+
+      {/* Follow-up progress & Reason tags interactive bar */}
+      <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-slate-700 mr-1">跟进状态筛选</span>
+            {FOLLOW_UP_DEFS.map((f) => {
+              const cnt = followUpCounts.get(f.name) || 0;
+              const active = followFilter === f.name;
+              return (
+                <button
+                  key={f.name}
+                  type="button"
+                  onClick={() => setFollowFilter((cur) => (cur === f.name ? 'all' : f.name))}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                    active
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {f.name} <span className="font-mono tabular-nums ml-1 opacity-80">{cnt}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="text-xs text-slate-500">
+            未到课 / 到课未完课学员可直接行内编辑备注与状态
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-semibold text-slate-700 mr-1">大原因标签</span>
+          {store.allReasonTags.map((t) => {
+            const cnt = reasonTagCounts.get(t.name) || 0;
+            const active = reasonFilter === t.name;
+            return (
+              <div key={t.name} className="inline-flex items-center">
+                <button
+                  type="button"
+                  onClick={() => setReasonFilter((cur) => (cur === t.name ? 'all' : t.name))}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                    active
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  {t.name}
+                  {cnt > 0 && <span className="font-mono tabular-nums ml-1 opacity-75">{cnt}</span>}
+                </button>
+                {!t.builtin && (
+                  <button
+                    type="button"
+                    onClick={() => store.removeCustomReasonTag(t.name)}
+                    title="删除自定义标签"
+                    className="ml-0.5 p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+
+          {addingTag ? (
+            <form
+              className="inline-flex items-center gap-1"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (newTagName.trim()) {
+                  store.addCustomReasonTag(newTagName);
+                  setNewTagName('');
+                  setAddingTag(false);
+                }
+              }}
+            >
+              <input
+                type="text"
+                value={newTagName}
+                onChange={(e) => setNewTagName(e.target.value)}
+                placeholder="输入新标签名"
+                maxLength={14}
+                autoFocus
+                className="px-2 py-1 text-xs border border-blue-400 rounded-md focus:outline-none w-28"
+              />
+              <button
+                type="submit"
+                className="px-2 py-1 text-xs font-medium text-white bg-blue-600 rounded-md cursor-pointer"
+              >
+                添加
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAddingTag(false);
+                  setNewTagName('');
+                }}
+                className="px-2 py-1 text-xs text-slate-500 hover:text-slate-700 cursor-pointer"
+              >
+                取消
+              </button>
+            </form>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setAddingTag(true)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 rounded-md transition-colors cursor-pointer"
+            >
+              <Plus className="w-3 h-3" />
+              自定义原因
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* Filter Toolbar & View Switcher */}
+      <section className="no-print bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap items-center gap-2.5">
+        {store.completionSources.length > 1 && (
+          <select
+            value={sourceFilter}
+            onChange={(e) => setSourceFilter(e.target.value)}
+            aria-label="选择数据源"
+            className="h-9 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:border-blue-500"
+          >
+            <option value="all">全部数据源（合并）</option>
+            {store.completionSources.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        )}
+
+        <select
+          value={activeWeek}
+          onChange={(e) => setSelectedWeek(e.target.value)}
+          aria-label="选择周次"
+          className="h-9 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:border-blue-500"
+        >
+          {weeks.map((wk) => (
+            <option key={wk} value={wk}>
+              周次 {weekRange(wk).full}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={classFilter}
+          onChange={(e) => setClassFilter(e.target.value)}
+          aria-label="选择班级"
+          className="h-9 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:border-blue-500"
+        >
+          <option value="all">全部班级</option>
+          {classes.map((c) => (
+            <option key={c} value={c}>
+              班级 {c}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as 'all' | CourseStatus)}
+          aria-label="筛选完课状态"
+          className="h-9 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:border-blue-500"
+        >
+          <option value="all">全部完课状态</option>
+          <option value="未到课">未到课</option>
+          <option value="到课未完课">到课未完课</option>
+          <option value="已完课">已完课</option>
+        </select>
+
+        <select
+          value={riskFilter}
+          onChange={(e) => setRiskFilter(e.target.value as 'all' | RiskLevel)}
+          aria-label="筛选风险等级"
+          className="h-9 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:border-blue-500"
+        >
+          <option value="all">全部风险等级</option>
+          <option value="极高风险">极高风险</option>
+          <option value="高风险">高风险</option>
+          <option value="中风险">中风险</option>
+          <option value="低风险">低风险</option>
+        </select>
+
+        <div className="relative flex-1 min-w-[180px]">
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="搜索学生 ID / 姓名 / 缺失课程 / 备注"
+            className="w-full h-9 pl-8 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-800 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-blue-500"
+          />
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setOnlyFocused((v) => !v)}
+          className={`inline-flex items-center gap-1 h-9 px-3 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+            onlyFocused
+              ? 'bg-amber-50 text-amber-700 border-amber-300'
+              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+          }`}
+        >
+          <Star className={`w-3.5 h-3.5 ${onlyFocused ? 'fill-amber-500 text-amber-500' : ''}`} />
+          只看重点关注
+        </button>
+
+        <button
+          type="button"
+          onClick={resetFilters}
+          className="inline-flex items-center gap-1 h-9 px-3 text-xs font-medium text-slate-600 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+          重置
+        </button>
+
+        <div className="ml-auto flex items-center gap-3">
+          <span className="text-xs text-slate-500 tabular-nums whitespace-nowrap">
+            显示 <strong className="text-slate-900 font-mono">{filteredStudents.length}</strong> / {allWeekStudents.length} 人
+          </span>
+          <div className="flex items-center p-0.5 bg-slate-100 rounded-lg">
+            <button
+              type="button"
+              onClick={() => setViewMode('table')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                viewMode === 'table' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Table2 className="w-3.5 h-3.5" />
+              明细表
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('kanban')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                viewMode === 'kanban' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Kanban className="w-3.5 h-3.5" />
+              跟进看板
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Main Content: Table or Kanban */}
+      {viewMode === 'table' ? (
+        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-4 py-2.5 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-slate-600">
+              默认按 ★ 重点关注 → 综合风险等级（完课 + OJ）由高到低优先展示
+            </span>
+            <div className="flex flex-wrap items-center gap-4 text-slate-600">
+              <span className="inline-flex items-center gap-1.5">
+                <i className="w-3 h-3 rounded-xs bg-rose-100 border border-rose-300 inline-block" />
+                未到课
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <i className="w-3 h-3 rounded-xs bg-amber-100 border border-amber-300 inline-block" />
+                到课未完课
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <i className="w-3 h-3 rounded-xs bg-emerald-100 border border-emerald-300 inline-block" />
+                已完课（自动无需跟进）
+              </span>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                  <th className="py-3 px-3 w-10 text-center whitespace-nowrap">关注</th>
+                  <th className="py-3 px-3 whitespace-nowrap">综合风险</th>
+                  <th className="py-3 px-3 whitespace-nowrap">班级</th>
+                  <th className="py-3 px-3 whitespace-nowrap">学生 ID</th>
+                  <th className="py-3 px-3 whitespace-nowrap">姓名</th>
+                  <th className="py-3 px-3 whitespace-nowrap">本周状态</th>
+                  <th className="py-3 px-3 whitespace-nowrap text-right">观看时长</th>
+                  <th className="py-3 px-3 whitespace-nowrap">跟进状态</th>
+                  <th className="py-3 px-3 whitespace-nowrap">大原因标签</th>
+                  <th className="py-3 px-3 whitespace-nowrap min-w-[220px]">完课备注（自动保存）</th>
+                  <th className="py-3 px-3 whitespace-nowrap text-right">操作</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/70 text-xs">
+                {filteredStudents.length === 0 ? (
+                  <tr>
+                    <td colSpan={11} className="py-12 text-center text-slate-500">
+                      当前筛选条件下无匹配学员，可尝试点击“重置”查看全部记录。
+                    </td>
+                  </tr>
+                ) : (
+                  filteredStudents.map((s) => {
+                    const stStyle = STATUS_COLORS[s.weekly_status];
+                    const hasOjNote = Boolean(store.ojNotes[s.student_id]?.remark);
+                    const riskInfo = studentRiskMap.get(s.key);
+                    const isFocused = Boolean(riskInfo?.focused);
+                    const riskMeta = riskInfo ? RISK_META[riskInfo.risk_level] : RISK_META['低风险'];
+                    return (
+                      <tr key={s.key} className={`${stStyle.row} transition-colors`}>
+                        <td className="py-2.5 px-3 text-center">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              store.updateStudentOjNote(s.student_id, { focused: !isFocused })
+                            }
+                            title={isFocused ? '取消重点关注（取消置顶）' : '标记重点关注（置顶最高优先级）'}
+                            className="p-1 text-slate-400 hover:text-amber-500 cursor-pointer"
+                          >
+                            <Star
+                              className={`w-4 h-4 ${
+                                isFocused ? 'fill-amber-400 text-amber-500' : ''
+                              }`}
+                            />
+                          </button>
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded border font-mono tabular-nums ${riskMeta.badge}`}
+                            title={riskInfo?.risk_reasons.join(' · ') || ''}
+                          >
+                            <i className={`w-1.5 h-1.5 rounded-full ${riskMeta.dot}`} />
+                            {riskMeta.label} {riskInfo?.risk_score ?? 0}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 font-medium text-slate-700 whitespace-nowrap">
+                          {s.class_id}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                          {s.student_id}
+                        </td>
+                        <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => onOpenStudentDrawer(s.student_id, activeWeek)}
+                            className="hover:text-blue-600 transition-colors cursor-pointer text-left"
+                          >
+                            {s.student_name}
+                          </button>
+                          {hasOjNote && (
+                            <span className="ml-1.5 text-[11px] font-normal text-blue-600">· 有OJ备注</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <span className={`inline-flex items-center gap-1.5 font-semibold ${stStyle.text}`}>
+                            <i className={`w-2 h-2 rounded-full ${stStyle.dot}`} />
+                            {s.weekly_status}
+                          </span>
+                          {s.missing_parts && s.weekly_status !== '已完课' && (
+                            <div className="text-[11px] text-slate-500 truncate max-w-[150px]" title={s.missing_parts}>
+                              缺：{s.missing_parts}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                          {s.total_watch_minutes} min
+                        </td>
+                        <td className="py-2.5 px-4 whitespace-nowrap">
+                          <select
+                            value={s.follow_up_status}
+                            onChange={(e) => store.setCourseFollowUp(s.key, e.target.value as FollowUpStatus)}
+                            aria-label={`${s.student_name} 跟进状态`}
+                            className={`h-8 px-2 text-xs border rounded-md focus:outline-none focus:border-blue-500 ${
+                              FOLLOW_UP_SELECT_TONES[s.follow_up_status]
+                            }`}
+                          >
+                            {FOLLOW_UP_DEFS.map((f) => (
+                              <option key={f.name} value={f.name}>
+                                {f.name}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <div className="flex flex-wrap items-center gap-1 max-w-[200px]">
+                            {s.reason_tags.length > 0 ? (
+                              s.reason_tags.map((tag) => (
+                                <button
+                                  key={tag}
+                                  type="button"
+                                  onClick={() => store.toggleCourseReasonTag(s.key, tag)}
+                                  title="点击移除该原因标签"
+                                  className="text-[11px] font-medium text-slate-700 hover:text-rose-600 bg-white/90 border border-slate-200/80 px-1.5 py-0.5 rounded cursor-pointer"
+                                >
+                                  {tag} ×
+                                </button>
+                              ))
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                            <select
+                              value=""
+                              onChange={(e) => {
+                                if (e.target.value) store.toggleCourseReasonTag(s.key, e.target.value);
+                              }}
+                              aria-label="添加原因标签"
+                              className="h-6 px-1 text-[11px] text-blue-600 bg-white/70 border border-dashed border-slate-300 rounded hover:border-blue-400 cursor-pointer"
+                            >
+                              <option value="">+ 标签</option>
+                              {store.allReasonTags
+                                .filter((t) => !s.reason_tags.includes(t.name))
+                                .map((t) => (
+                                  <option key={t.name} value={t.name}>
+                                    {t.name}
+                                  </option>
+                                ))}
+                            </select>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <input
+                            type="text"
+                            value={s.course_remark}
+                            onChange={(e) => store.setCourseRemark(s.key, e.target.value)}
+                            placeholder="记录补课约定、请假原因或家长沟通要点..."
+                            className="w-full h-8 px-2.5 text-xs bg-white/85 focus:bg-white border border-slate-200 focus:border-blue-500 rounded-md text-slate-800 placeholder:text-slate-400 focus:outline-none transition-colors"
+                          />
+                        </td>
+                        <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => onOpenStudentDrawer(s.student_id, activeWeek)}
+                            className="px-2.5 py-1 text-xs font-medium text-blue-600 hover:bg-white/80 rounded-md transition-colors cursor-pointer"
+                          >
+                            360°详情
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : (
+        <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" aria-label="跟进状态看板">
+          {FOLLOW_UP_DEFS.map((col) => {
+            const items = filteredStudents.filter((s) => s.follow_up_status === col.name);
+            const isNoFollowCol = col.name === '无需跟进';
+            return (
+              <div
+                key={col.name}
+                className={`bg-white border border-slate-200 rounded-xl flex flex-col ${
+                  isNoFollowCol ? 'md:col-span-2 xl:col-span-3' : ''
+                }`}
+              >
+                <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                  <div>
+                    <span className="text-sm font-semibold text-slate-900">{col.name}</span>
+                    <span className="ml-2 text-xs text-slate-400">{col.desc}</span>
+                  </div>
+                  <span className="text-xs font-mono tabular-nums font-semibold text-slate-600">
+                    {items.length} 人
+                  </span>
+                </div>
+                <div
+                  className={`p-3 max-h-[520px] overflow-y-auto ${
+                    isNoFollowCol
+                      ? 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5'
+                      : 'space-y-2.5'
+                  }`}
+                >
+                  {items.length === 0 ? (
+                    <div className={`py-8 text-center text-xs text-slate-400 ${isNoFollowCol ? 'col-span-full' : ''}`}>
+                      暂无学员
+                    </div>
+                  ) : (
+                    items.map((s) => {
+                      const riskInfo = studentRiskMap.get(s.key);
+                      const isFocused = Boolean(riskInfo?.focused);
+                      const riskMeta = riskInfo ? RISK_META[riskInfo.risk_level] : RISK_META['低风险'];
+                      return (
+                      <div
+                        key={s.key}
+                        className={`p-3 border rounded-lg space-y-2 ${STATUS_COLORS[s.weekly_status].card}`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                store.updateStudentOjNote(s.student_id, { focused: !isFocused })
+                              }
+                              title={isFocused ? '取消重点关注' : '标记重点关注（置顶）'}
+                              className="text-slate-400 hover:text-amber-500 cursor-pointer shrink-0"
+                            >
+                              <Star
+                                className={`w-3.5 h-3.5 ${
+                                  isFocused ? 'fill-amber-400 text-amber-500' : ''
+                                }`}
+                              />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onOpenStudentDrawer(s.student_id, activeWeek)}
+                              className="text-xs font-semibold text-slate-900 hover:text-blue-600 cursor-pointer truncate"
+                            >
+                              {s.student_name}
+                              <span className="ml-1.5 font-mono font-normal text-slate-500">
+                                {s.student_id}
+                              </span>
+                            </button>
+                          </div>
+                          <span
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded border shrink-0 font-mono tabular-nums ${riskMeta.badge}`}
+                            title={riskInfo?.risk_reasons.join(' · ') || ''}
+                          >
+                            {riskMeta.label} {riskInfo?.risk_score ?? 0}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-500 flex items-center justify-between gap-2">
+                          <span className="truncate">
+                            {s.class_id}
+                            {s.reason_tags.length > 0 && ` · ${s.reason_tags.join(' / ')}`}
+                          </span>
+                          <span className={`font-semibold shrink-0 ${STATUS_COLORS[s.weekly_status].text}`}>
+                            {s.weekly_status}
+                          </span>
+                        </div>
+                        {s.course_remark && (
+                          <div className="text-xs text-slate-700 bg-white border border-slate-200/70 rounded px-2 py-1.5">
+                            {s.course_remark}
+                          </div>
+                        )}
+                        <div className="flex items-center justify-between pt-1">
+                          <select
+                            value={s.follow_up_status}
+                            onChange={(e) => store.setCourseFollowUp(s.key, e.target.value as FollowUpStatus)}
+                            className="h-7 px-2 text-[11px] bg-white border border-slate-200 rounded text-slate-700"
+                          >
+                            {FOLLOW_UP_DEFS.map((f) => (
+                              <option key={f.name} value={f.name}>
+                                移至：{f.name}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => onOpenStudentDrawer(s.student_id, activeWeek)}
+                            className="text-[11px] font-medium text-blue-600 hover:underline cursor-pointer"
+                          >
+                            编辑备注
+                          </button>
+                        </div>
+                      </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </section>
+      )}
+    </div>
+  );
+}

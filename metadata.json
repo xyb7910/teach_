@@ -1,0 +1,8 @@
+{
+  "name": "教学数据看板 · 完课与OJ实时追踪",
+  "description": "以完课表学员ID为唯一基准的双子页教研分析工作台，打通课程完课跟进与核桃OJ实时训练多维可视化。",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
