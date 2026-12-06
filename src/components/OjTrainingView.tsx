@@ -618,10 +618,11 @@ export function OjTrainingView({
   };
 
   return (
-    <div ref={captureRef} className="max-w-[1440px] mx-auto px-6 py-6 space-y-6 bg-[#F8FAFC]">
+    <div ref={captureRef} className="max-w-[1440px] mx-auto px-6 py-5 space-y-6">
       {/* Header & Live HTOJ Sync Bar */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="page-hero flex flex-wrap items-end justify-between gap-4">
         <div>
+          <span className="hero-eyebrow">ONLINE JUDGE LIVE TRACKER</span>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">OJ 实时训练追踪与多维分析</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
             <span className="font-medium text-slate-700">

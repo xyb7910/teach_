@@ -36,11 +36,13 @@ import {
 import { exportAllDataXlsx, exportCompletionXlsx } from '../utils/parsers';
 import { exportElementAsPng } from '../utils/exportImage';
 import { EChartBox } from './EChartBox';
+import type { MakeupScheduleRequest } from './MakeupScheduleModal';
 
 interface CompletionViewProps {
   store: DashboardStore;
   onOpenStudentDrawer: (studentId: string, weekKey?: string) => void;
   onOpenDataHub: () => void;
+  onRequestMakeupSchedule: (req: MakeupScheduleRequest) => void;
 }
 
 const STATUS_COLORS: Record<
@@ -83,7 +85,7 @@ const FOLLOW_UP_SELECT_TONES: Record<FollowUpStatus, string> = {
   无需跟进: 'bg-emerald-50/80 border-emerald-200 text-emerald-700 font-medium',
 };
 
-export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub }: CompletionViewProps) {
+export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRequestMakeupSchedule }: CompletionViewProps) {
   const [sourceFilter, setSourceFilter] = useState<string>('all');
   const [selectedWeek, setSelectedWeek] = useState<string>('');
   const [classFilter, setClassFilter] = useState<string>('all');
@@ -563,10 +565,11 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub }: Co
   };
 
   return (
-    <div ref={captureRef} className="max-w-[1440px] mx-auto px-6 py-6 space-y-6 bg-[#F8FAFC]">
+    <div ref={captureRef} className="max-w-[1440px] mx-auto px-6 py-5 space-y-6">
       {/* Workspace context header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="page-hero flex flex-wrap items-end justify-between gap-4">
         <div>
+          <span className="hero-eyebrow">COURSE COMPLETION ANALYTICS</span>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">课程完课分析</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
             <span>当前周次 {activeWeek ? weekRange(activeWeek).full : '—'}</span>
@@ -1121,7 +1124,21 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub }: Co
                         <td className="py-2.5 px-4 whitespace-nowrap">
                           <select
                             value={s.follow_up_status}
-                            onChange={(e) => store.setCourseFollowUp(s.key, e.target.value as FollowUpStatus)}
+                            onChange={(e) => {
+                              const next = e.target.value as FollowUpStatus;
+                              if (next === '已安排补课' && s.follow_up_status !== '已安排补课') {
+                                onRequestMakeupSchedule({
+                                  fKey: s.key,
+                                  studentId: s.student_id,
+                                  studentName: s.student_name,
+                                  classId: s.class_id,
+                                  weekKey: activeWeek,
+                                  existingRemark: s.course_remark,
+                                });
+                                return;
+                              }
+                              store.setCourseFollowUp(s.key, next);
+                            }}
                             aria-label={`${s.student_name} 跟进状态`}
                             className={`h-8 px-2 text-xs border rounded-md focus:outline-none focus:border-blue-500 ${
                               FOLLOW_UP_SELECT_TONES[s.follow_up_status]
@@ -1289,7 +1306,21 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub }: Co
                         <div className="flex items-center justify-between pt-1">
                           <select
                             value={s.follow_up_status}
-                            onChange={(e) => store.setCourseFollowUp(s.key, e.target.value as FollowUpStatus)}
+                            onChange={(e) => {
+                              const next = e.target.value as FollowUpStatus;
+                              if (next === '已安排补课' && s.follow_up_status !== '已安排补课') {
+                                onRequestMakeupSchedule({
+                                  fKey: s.key,
+                                  studentId: s.student_id,
+                                  studentName: s.student_name,
+                                  classId: s.class_id,
+                                  weekKey: activeWeek,
+                                  existingRemark: s.course_remark,
+                                });
+                                return;
+                              }
+                              store.setCourseFollowUp(s.key, next);
+                            }}
                             className="h-7 px-2 text-[11px] bg-white border border-slate-200 rounded text-slate-700"
                           >
                             {FOLLOW_UP_DEFS.map((f) => (

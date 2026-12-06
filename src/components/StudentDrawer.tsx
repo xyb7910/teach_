@@ -1,5 +1,7 @@
 import { useEffect, useMemo } from 'react';
-import { ShieldAlert, Star, X } from 'lucide-react';
+import { BellPlus, ShieldAlert, Star, X } from 'lucide-react';
+import type { ReminderDraft } from './ReminderCenter';
+import type { MakeupScheduleRequest } from './MakeupScheduleModal';
 import { FOLLOW_UP_DEFS, type CourseStatus, type FollowUpStatus } from '../types/dashboard';
 import type { DashboardStore } from '../hooks/useDashboardStore';
 import {
@@ -19,6 +21,8 @@ interface StudentDrawerProps {
   store: DashboardStore;
   onClose: () => void;
   onJumpProblem: (problemIdx: number) => void;
+  onScheduleReminder?: (draft: ReminderDraft) => void;
+  onRequestMakeupSchedule?: (req: MakeupScheduleRequest) => void;
 }
 
 export function StudentDrawer({
@@ -28,6 +32,8 @@ export function StudentDrawer({
   store,
   onClose,
   onJumpProblem,
+  onScheduleReminder,
+  onRequestMakeupSchedule,
 }: StudentDrawerProps) {
   useEffect(() => {
     if (!studentId) return;
@@ -124,6 +130,25 @@ export function StudentDrawer({
           </div>
 
           <div className="flex items-center gap-1.5">
+            {onScheduleReminder && (
+              <button
+                type="button"
+                onClick={() =>
+                  onScheduleReminder({
+                    title: `跟进 ${rosterStudent.student_name}（${targetWeekStatus}）`,
+                    studentId: rosterStudent.student_id,
+                    studentName: rosterStudent.student_name,
+                    category: 'follow',
+                    note: currentCourseRemark || undefined,
+                  })
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-lg cursor-pointer whitespace-nowrap"
+                title="为该学员设置到点提醒"
+              >
+                <BellPlus className="w-3.5 h-3.5" />
+                定时提醒
+              </button>
+            )}
             <button
               type="button"
               onClick={() =>
@@ -163,7 +188,21 @@ export function StudentDrawer({
                 <label className="block text-xs font-medium text-slate-600 mb-1">跟进状态</label>
                 <select
                   value={currentFollowUp}
-                  onChange={(e) => store.setCourseFollowUp(fKey, e.target.value as FollowUpStatus)}
+                  onChange={(e) => {
+                    const next = e.target.value as FollowUpStatus;
+                    if (next === '已安排补课' && currentFollowUp !== '已安排补课' && onRequestMakeupSchedule) {
+                      onRequestMakeupSchedule({
+                        fKey,
+                        studentId: rosterStudent.student_id,
+                        studentName: rosterStudent.student_name,
+                        classId: rosterStudent.class_id,
+                        weekKey: targetWeek,
+                        existingRemark: currentCourseRemark,
+                      });
+                      return;
+                    }
+                    store.setCourseFollowUp(fKey, next);
+                  }}
                   className="w-full h-9 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-800 focus:bg-white focus:border-blue-500 focus:outline-none"
                 >
                   {FOLLOW_UP_DEFS.map((f) => (

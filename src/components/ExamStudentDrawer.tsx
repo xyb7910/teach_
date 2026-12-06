@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BellPlus,
   CalendarClock,
   Check,
   CheckSquare,
@@ -21,12 +22,14 @@ import {
 } from '../types/dashboard';
 import type { DashboardStore } from '../hooks/useDashboardStore';
 import { RISK_META } from '../utils/analytics';
+import type { ReminderDraft } from './ReminderCenter';
 
 interface ExamStudentDrawerProps {
   studentId: string | null;
   store: DashboardStore;
   onClose: () => void;
   onJumpCourseDrawer?: (studentId: string) => void;
+  onScheduleReminder?: (draft: ReminderDraft) => void;
 }
 
 const LOG_TAGS: ExamFollowLogTag[] = [
@@ -51,6 +54,7 @@ export function ExamStudentDrawer({
   store,
   onClose,
   onJumpCourseDrawer,
+  onScheduleReminder,
 }: ExamStudentDrawerProps) {
   const student = useMemo(
     () =>
@@ -178,6 +182,24 @@ export function ExamStudentDrawer({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            {onScheduleReminder && (
+              <button
+                type="button"
+                onClick={() =>
+                  onScheduleReminder({
+                    title: `考级跟进 · ${student.student_name}${student.primaryLevel ? `（${student.primaryLevel}）` : ''}`,
+                    studentId: student.student_id,
+                    studentName: student.student_name,
+                    category: 'exam',
+                  })
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-lg cursor-pointer whitespace-nowrap"
+                title="为该学员设置考前提醒"
+              >
+                <BellPlus className="w-3.5 h-3.5" />
+                定时提醒
+              </button>
+            )}
             {onJumpCourseDrawer && (
               <button
                 type="button"

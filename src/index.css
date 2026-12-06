@@ -1,21 +1,87 @@
 @import "tailwindcss";
 
+/*
+ * 设计系统：参考「教学数据看板 · 完课 + OJ」静态版的视觉语言
+ *  - 冷灰蓝底 + 双色径向光晕背景
+ *  - 品牌靛蓝 #3f5bf6、深海军蓝渐变 Hero
+ *  - 16px 圆角卡片 + 柔和阴影、分段式 Tab
+ * 通过覆盖 Tailwind 的 slate / blue 色阶，让现有页面整体换肤。
+ */
 @theme {
-  --font-display: "Plus Jakarta Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --font-sans: "DM Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Plus Jakarta Sans", Arial, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "DM Sans", Arial, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-blue-50: #edf0ff;
+  --color-blue-100: #dfe4ff;
+  --color-blue-200: #c9d5ff;
+  --color-blue-300: #a5b4ff;
+  --color-blue-400: #7c8fff;
+  --color-blue-500: #5a70fb;
+  --color-blue-600: #3f5bf6;
+  --color-blue-700: #2d46d6;
+  --color-blue-800: #2738a8;
+  --color-blue-900: #1d2f80;
+
+  --color-slate-50: #f7f9fd;
+  --color-slate-100: #eef3fb;
+  --color-slate-200: #e2e8f2;
+  --color-slate-300: #d3dcec;
+  --color-slate-400: #95a1b6;
+  --color-slate-500: #6c7a93;
+  --color-slate-600: #55637d;
+  --color-slate-700: #35415c;
+  --color-slate-800: #232f4a;
+  --color-slate-900: #14203a;
+
+  --radius-lg: 0.6875rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
+
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 10px 30px rgba(16, 24, 40, 0.06);
+  --shadow-pop: 0 20px 60px rgba(16, 24, 40, 0.18);
+
+  --animate-pop-in: pop-in 0.32s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+  --animate-fade-up: fade-up 0.35s ease both;
+  --animate-ring: ring 1.2s ease-in-out infinite;
+  --animate-pulse-dot: pulse-dot 1.8s ease-out infinite;
+}
+
+:root {
+  --bg: #eef2f8;
+  --line: #e2e8f2;
+  --strong: #d3dcec;
+  --ink: #14203a;
+  --muted: #6c7a93;
+  --brand: #3f5bf6;
+  --brand-soft: #edf0ff;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
-    color: #0f172a;
-    background-color: #f8fafc;
+    color: var(--ink);
+    background-color: var(--bg);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    min-height: 100vh;
+    background:
+      radial-gradient(900px 420px at 8% -8%, #dfe8ff 0, transparent 60%),
+      radial-gradient(760px 380px at 96% -4%, #d9f4f2 0, transparent 55%),
+      var(--bg) !important;
+    background-attachment: fixed !important;
+    -webkit-font-smoothing: antialiased;
   }
 
   h1, h2, h3, h4 {
     font-family: var(--font-display);
     text-wrap: balance;
+  }
+
+  ::selection {
+    background: #cdd8ff;
   }
 }
 
@@ -23,23 +89,200 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Subtle refined scrollbars for high-density data grids and heatmap matrix */
+/* ---------- 卡片：统一柔和阴影 + 悬浮反馈 ---------- */
+.bg-white.border.rounded-xl {
+  box-shadow: var(--shadow-card);
+}
+button.bg-white.border.rounded-xl,
+button.text-left.rounded-xl {
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+button.bg-white.border.rounded-xl:hover,
+button.text-left.rounded-xl:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 10px rgba(16, 24, 40, 0.05), 0 18px 36px rgba(16, 24, 40, 0.09);
+}
+
+/* 主按钮使用参考页的渐变 */
+.bg-blue-600 {
+  background-image: linear-gradient(135deg, #4f6bff, #2f4be0);
+}
+.bg-blue-600:hover,
+.hover\:bg-blue-700:hover {
+  background-image: linear-gradient(135deg, #4560f5, #2840c8);
+}
+
+/* ---------- 页面 Hero（深色渐变头图） ---------- */
+.page-hero {
+  position: relative;
+  overflow: hidden;
+  color: #fff;
+  border-radius: 24px;
+  padding: 24px 26px 22px;
+  background: linear-gradient(118deg, #111a3d 0%, #1d2f80 48%, #0d6070 100%);
+  box-shadow: 0 18px 46px rgba(20, 35, 90, 0.22);
+  align-items: flex-end;
+}
+.page-hero::before,
+.page-hero::after {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.page-hero::before {
+  width: 360px;
+  height: 360px;
+  right: -90px;
+  top: -170px;
+  background: radial-gradient(circle, rgba(90, 215, 255, 0.34), transparent 66%);
+}
+.page-hero::after {
+  width: 280px;
+  height: 280px;
+  left: 38%;
+  bottom: -190px;
+  background: radial-gradient(circle, rgba(124, 77, 255, 0.32), transparent 66%);
+}
+.page-hero > * {
+  position: relative;
+  z-index: 1;
+}
+.page-hero h1 {
+  color: #fff !important;
+  font-size: 28px;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  font-weight: 800;
+}
+.page-hero .hero-eyebrow {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 10.5px;
+  letter-spacing: 0.2em;
+  font-weight: 800;
+  color: #8fe6df;
+  text-transform: uppercase;
+}
+.page-hero .text-slate-400,
+.page-hero .text-slate-500,
+.page-hero .text-slate-600 {
+  color: #c3d0ee !important;
+}
+.page-hero .text-slate-700,
+.page-hero .text-slate-900 {
+  color: #e7ecff !important;
+}
+.page-hero a.text-blue-600 {
+  color: #8fe6df !important;
+}
+.page-hero button:not(.bg-blue-600) {
+  background: rgba(255, 255, 255, 0.1) !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+  color: #fff !important;
+  backdrop-filter: blur(6px);
+  transition: background 0.15s, transform 0.15s, border-color 0.15s;
+}
+.page-hero button:not(.bg-blue-600):hover {
+  background: rgba(255, 255, 255, 0.18) !important;
+  border-color: rgba(255, 255, 255, 0.36) !important;
+  transform: translateY(-1px);
+}
+.page-hero button:not(.bg-blue-600) svg {
+  color: currentColor !important;
+}
+.page-hero button.bg-blue-600 {
+  background: #fff !important;
+  color: #1b2a63 !important;
+  border-color: #fff !important;
+}
+.page-hero button.bg-blue-600:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+.page-hero [class*="bg-emerald-50"],
+.page-hero [class*="bg-amber-50"],
+.page-hero [class*="bg-rose-50"],
+.page-hero [class*="bg-slate-100"],
+.page-hero [class*="bg-blue-50"] {
+  background: rgba(255, 255, 255, 0.12) !important;
+  border-color: rgba(255, 255, 255, 0.2) !important;
+  color: #e7ecff !important;
+}
+@media (max-width: 700px) {
+  .page-hero {
+    padding: 18px;
+    border-radius: 18px;
+  }
+  .page-hero h1 {
+    font-size: 22px;
+  }
+}
+
+/* ---------- 动效 ---------- */
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes ring {
+  0%, 100% { transform: rotate(0); }
+  10% { transform: rotate(14deg); }
+  20% { transform: rotate(-12deg); }
+  30% { transform: rotate(10deg); }
+  40% { transform: rotate(-8deg); }
+  50% { transform: rotate(0); }
+}
+@keyframes pulse-dot {
+  0% { box-shadow: 0 0 0 0 rgba(15, 157, 106, 0.45); }
+  70% { box-shadow: 0 0 0 7px rgba(15, 157, 106, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(15, 157, 106, 0); }
+}
+@keyframes alert-progress {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---------- 滚动条 ---------- */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
 }
-
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: transparent;
 }
-
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
-  border-radius: 4px;
+  background: #cfd8e8;
+  border-radius: 99px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
-
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #a9b6cc;
+  background-clip: padding-box;
 }
 
 @media print {
@@ -48,5 +291,8 @@
   }
   body {
     background: #ffffff !important;
+  }
+  .page-hero {
+    box-shadow: none;
   }
 }

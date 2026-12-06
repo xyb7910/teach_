@@ -496,10 +496,11 @@ export function ExamTrainingView({
   }
 
   return (
-    <div ref={captureRef} className="max-w-[1440px] mx-auto px-6 py-6 space-y-5 bg-[#F8FAFC]">
+    <div ref={captureRef} className="max-w-[1440px] mx-auto px-6 py-5 space-y-5">
       {/* Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="page-hero flex flex-wrap items-end justify-between gap-4">
         <div>
+          <span className="hero-eyebrow">CONTEST & GRADING SPRINT</span>
           <h1 className="text-xl font-bold tracking-tight text-slate-900">比赛考级题单追踪</h1>
           <p className="text-xs text-slate-500 mt-1">
             完课表基准 {meta.rosterCount} 人 · 已导入 {meta.sheetCount} 份等级题单 · 覆盖{' '}

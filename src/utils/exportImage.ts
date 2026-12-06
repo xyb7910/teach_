@@ -113,7 +113,7 @@ export async function exportElementAsPng(
 
   const dataUrl = await toPng(element, {
     pixelRatio: 2,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#EEF2F8',
     cacheBust: true,
     fontEmbedCSS,
     filter: (node) => {
