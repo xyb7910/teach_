@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useDashboardStore } from './hooks/useDashboardStore';
 import { useReminders } from './hooks/useReminders';
 import { TopNav, type ActivePage } from './components/TopNav';
+import { RiskSettingsDialog } from './components/RiskSettingsDialog';
 import { SmartBriefBar } from './components/SmartBriefBar';
 import { CompletionView } from './components/CompletionView';
 import { OjTrainingView } from './components/OjTrainingView';
@@ -42,6 +43,7 @@ function readInitialPage(): ActivePage {
 export default function App() {
   const store = useDashboardStore();
   const [activePage, setActivePageState] = useState<ActivePage>(() => readInitialPage());
+  const [riskSettingsOpen, setRiskSettingsOpen] = useState(false);
   const [dataHubOpen, setDataHubOpen] = useState(false);
   const [vercelGuideOpen, setVercelGuideOpen] = useState(false);
   const [liveSyncOpen, setLiveSyncOpen] = useState(false);
@@ -57,6 +59,7 @@ export default function App() {
   const [drawerStudent, setDrawerStudent] = useState<{
     studentId: string;
     weekKey?: string;
+    classId?: string;
     highlightProblemIdx?: number | null;
   } | null>(null);
   const [examDrawerStudentId, setExamDrawerStudentId] = useState<string | null>(null);
@@ -73,10 +76,10 @@ export default function App() {
   }, []);
 
   const openStudentDrawer = useCallback(
-    (studentId: string, weekKey?: string, highlightProblemIdx?: number) => {
+    (studentId: string, weekKey?: string, highlightProblemIdx?: number, classId?: string) => {
       setDrawerProblemIdx(null);
       setExamDrawerStudentId(null);
-      setDrawerStudent({ studentId, weekKey, highlightProblemIdx: highlightProblemIdx ?? null });
+      setDrawerStudent({ studentId, weekKey, classId, highlightProblemIdx: highlightProblemIdx ?? null });
     },
     []
   );
@@ -178,11 +181,24 @@ export default function App() {
         onChangePage={setActivePage}
         onOpenDataHub={() => setDataHubOpen(true)}
         onOpenVercelGuide={() => setVercelGuideOpen(true)}
+        onOpenRiskSettings={() => setRiskSettingsOpen(true)}
         onOpenReminders={() => openReminders()}
         onOpenPalette={() => setPaletteOpen(true)}
         reminders={reminders}
         badges={navBadges}
       />
+
+      {riskSettingsOpen && (
+        <RiskSettingsDialog
+          courseWeight={store.courseRiskWeight}
+          onClose={() => setRiskSettingsOpen(false)}
+          onSave={(weight) => {
+            store.setCourseRiskWeight(weight);
+            setRiskSettingsOpen(false);
+            store.showToast('综合风险权重已保存');
+          }}
+        />
+      )}
 
       <SmartBriefBar
         store={store}
@@ -198,7 +214,7 @@ export default function App() {
         {activePage === 'completion' ? (
           <CompletionView
             store={store}
-            onOpenStudentDrawer={openStudentDrawer}
+            onOpenStudentDrawer={(id, week, classId) => openStudentDrawer(id, week, undefined, classId)}
             onOpenDataHub={() => setDataHubOpen(true)}
             onRequestMakeupSchedule={setMakeupRequest}
           />
@@ -225,6 +241,7 @@ export default function App() {
       <StudentDrawer
         studentId={drawerStudent?.studentId || null}
         focusWeek={drawerStudent?.weekKey}
+        focusClass={drawerStudent?.classId}
         highlightProblemIdx={drawerStudent?.highlightProblemIdx}
         store={store}
         onClose={() => setDrawerStudent(null)}

@@ -97,6 +97,8 @@ function parseRateValue(v: unknown): number | null {
   return Math.max(0, Math.min(1, n));
 }
 
+const EXAM_EVENT_HEADERS = new Set(['比赛 / 考级', '比赛/考级', '比赛名称', '比赛/考级名称', '考级等级']);
+
 const SUMMARY_ALIASES = {
   uid: ['学生id', '学生编号', '学员id', '学号', 'uid', 'id', 'student_id', 'studentid', '核桃id', '用户id'],
   name: ['学生姓名', '学员姓名', '姓名', 'name', '昵称', '用户名'],
@@ -108,13 +110,14 @@ const SUMMARY_ALIASES = {
   weakNote: ['薄弱知识点', '卡点题', '薄弱点', '错题', '备注', '说明', 'weak_note', 'remark'],
 };
 
-function findHeaderCol(headers: string[], aliases: string[]): number {
+function findHeaderCol(headers: string[], aliases: string[], exactOnly = false): number {
   const norm = headers.map((h) => h.toLowerCase().replace(/[\s_()（）]/g, ''));
   for (const a of aliases) {
     const key = a.toLowerCase().replace(/[\s_()（）]/g, '');
     const exact = norm.findIndex((h) => h === key);
     if (exact >= 0) return exact;
   }
+  if (exactOnly) return -1;
   for (const a of aliases) {
     const key = a.toLowerCase().replace(/[\s_()（）]/g, '');
     const partial = norm.findIndex((h) => h.includes(key));
@@ -132,32 +135,39 @@ export async function parseExamSheetFile(
   file: File,
   levelName: string,
   targetRate = 0.8
-): Promise<ExamSheetSource> {
-  // First try HTOJ per-problem detailed format
-  try {
-    const ojSrc = await parseOjExcelFile(file);
-    if (ojSrc.problems.length > 0 && ojSrc.records.length > 0) {
-      return {
-        id: `exam_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        levelName,
-        name: file.name.replace(/\.(xlsx?|xlsm|csv)$/i, ''),
-        mode: 'detailed',
-        origin: 'excel',
-        targetRate,
-        updatedAt: new Date().toISOString(),
-        problems: ojSrc.problems,
-        detailedRecords: ojSrc.records,
-        summaryRecords: [],
-      };
-    }
-  } catch {
-    // Fall through to generic summary parser
-  }
-
-  // Fallback: generic exam progress summary Excel/CSV (supports UTF-8 & GBK CSV)
+): Promise<ExamSheetSource[]> {
   const wb = await readFileAsWorkbook(file, false);
   const sheet = wb.Sheets[wb.SheetNames[0]];
-  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '' });
+  const rows = sheet ? XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '' }) : [];
+  const headerCandidates = rows.slice(0, 10).map((row) => row.map(cleanStr));
+  const hasEventColumn = headerCandidates.some((headers) =>
+    headers.some((header) => EXAM_EVENT_HEADERS.has(header)) &&
+    findHeaderCol(headers, SUMMARY_ALIASES.uid, true) >= 0
+  );
+
+  // Files containing the event column explicitly opt into the summary format.
+  if (!hasEventColumn) {
+    try {
+      const ojSrc = await parseOjExcelFile(file, wb);
+      if (ojSrc.problems.length > 0 && ojSrc.records.length > 0) {
+        return [{
+          id: `exam_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          levelName,
+          name: file.name.replace(/\.(xlsx?|xlsm|csv)$/i, ''),
+          mode: 'detailed',
+          origin: 'excel',
+          targetRate,
+          updatedAt: new Date().toISOString(),
+          problems: ojSrc.problems,
+          detailedRecords: ojSrc.records,
+          summaryRecords: [],
+        }];
+      }
+    } catch {
+      // Fall through to the summary parser.
+    }
+  }
+
   if (rows.length < 2) {
     throw new Error('表格行数不足，未找到有效的考级数据');
   }
@@ -165,12 +175,10 @@ export async function parseExamSheetFile(
   // Locate header row within first 10 rows
   let headerRowIdx = -1;
   let uidCol = -1;
-  for (let r = 0; r < Math.min(10, rows.length); r++) {
-    const headers = (rows[r] || []).map((c) => cleanStr(c));
-    const idx = findHeaderCol(headers, SUMMARY_ALIASES.uid);
-    if (idx >= 0) {
-      headerRowIdx = r;
-      uidCol = idx;
+  for (const exactOnly of [true, false]) {
+    headerRowIdx = headerCandidates.findIndex((headers) => findHeaderCol(headers, SUMMARY_ALIASES.uid, exactOnly) >= 0);
+    if (headerRowIdx >= 0) {
+      uidCol = findHeaderCol(headerCandidates[headerRowIdx], SUMMARY_ALIASES.uid, exactOnly);
       break;
     }
   }
@@ -187,7 +195,8 @@ export async function parseExamSheetFile(
   const mockCol = findHeaderCol(headers, SUMMARY_ALIASES.mockScore);
   const weakCol = findHeaderCol(headers, SUMMARY_ALIASES.weakNote);
 
-  const summaryRecords: ExamSummaryRecord[] = [];
+  const eventCol = headers.findIndex((header) => EXAM_EVENT_HEADERS.has(header));
+  const recordsByEvent = new Map<string, Map<string, ExamSummaryRecord>>();
   for (let r = headerRowIdx + 1; r < rows.length; r++) {
     const row = rows[r] || [];
     const uid = normalizeStudentId(row[uidCol]);
@@ -212,7 +221,17 @@ export async function parseExamSheetFile(
             ? Math.max(0, Math.min(1, score / 100))
             : null;
 
-    summaryRecords.push({
+    const event = eventCol < 0 ? levelName : cleanStr(row[eventCol]);
+    if (!event) throw new Error(`第 ${r + 1} 行缺少比赛或考级名称`);
+    let records = recordsByEvent.get(event);
+    if (!records) {
+      records = new Map();
+      recordsByEvent.set(event, records);
+    }
+    if (eventCol >= 0 && records.has(uid)) {
+      throw new Error(`第 ${r + 1} 行重复填写同一学员和比赛（${uid} · ${event}）`);
+    }
+    records.set(eventCol >= 0 ? uid : String(r), {
       uid,
       name: nameCol >= 0 ? cleanStr(row[nameCol]) : '',
       solved,
@@ -224,22 +243,23 @@ export async function parseExamSheetFile(
     });
   }
 
-  if (!summaryRecords.length) {
+  if (!recordsByEvent.size) {
     throw new Error('未解析到有效的学员考级进度记录');
   }
 
-  return {
-    id: `exam_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    levelName,
-    name: file.name.replace(/\.(xlsx?|xlsm|csv)$/i, ''),
+  const name = file.name.replace(/\.(xlsx?|xlsm|csv)$/i, '');
+  return Array.from(recordsByEvent, ([event, records]) => ({
+    id: eventCol >= 0 ? `exam_summary_${JSON.stringify([name, event])}` : `exam_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+    levelName: event,
+    name: eventCol >= 0 ? `${name} · ${event}` : name,
     mode: 'summary',
     origin: 'excel',
     targetRate,
     updatedAt: new Date().toISOString(),
     problems: [],
     detailedRecords: [],
-    summaryRecords,
-  };
+    summaryRecords: [...records.values()],
+  }));
 }
 
 function diffDaysFromToday(dateStr: string): number | null {
@@ -335,9 +355,8 @@ export function computeExamAnalytics(
       );
       if (hasAny) candidateLevels.add(lvName);
     });
-    if (profile.primaryLevel && sheetsByLevel.has(profile.primaryLevel)) {
-      candidateLevels.add(profile.primaryLevel);
-    }
+    for (const level of profile.trackedLevels ?? []) candidateLevels.add(level);
+    if (profile.primaryLevel) candidateLevels.add(profile.primaryLevel);
 
     candidateLevels.forEach((lvName) => {
       const sheets = sheetsByLevel.get(lvName) || [];
@@ -691,7 +710,7 @@ export function computeExamAnalytics(
   const activeLevelNames = new Set<string>();
   examSheets.forEach((sh) => activeLevelNames.add(sh.levelName));
   students.forEach((s) => {
-    if (s.primaryLevel) activeLevelNames.add(s.primaryLevel);
+    s.allMatchedLevels.forEach((level) => activeLevelNames.add(level));
   });
 
   const presetOrder = new Map(allLevels.map((l, idx) => [l.name, idx]));

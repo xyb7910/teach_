@@ -71,6 +71,11 @@ export function resolveFollowUpStatus(
   return saved && saved !== '无需跟进' ? saved : '待跟进';
 }
 
+function isCompletedAfterMakeup(record: CompletionRecord, followUps: Record<string, FollowUpStatus>): boolean {
+  return record.course_status === '已完课' ||
+    followUps[followKey(record.class_id, record.student_id, mondayKey(record.scheduled_date))] === '已补课完成';
+}
+
 export function dedupeCompletionRecords(list: CompletionRecord[]): CompletionRecord[] {
   const seen = new Set<string>();
   const out: CompletionRecord[] = [];
@@ -120,7 +125,7 @@ export function aggregateWeeklyStudents(
   byStudent.forEach((rows) => {
     const first = rows[0];
     const expected = rows.length;
-    const completed = rows.filter((r) => r.course_status === '已完课').length;
+    const completed = rows.filter((r) => isCompletedAfterMakeup(r, followUps)).length;
     const attended = rows.filter((r) => r.course_status !== '未到课').length;
     let weeklyStatus: CourseStatus = '未到课';
     if (completed === expected && expected > 0) weeklyStatus = '已完课';
@@ -128,12 +133,13 @@ export function aggregateWeeklyStudents(
 
     const key = followKey(first.class_id, first.student_id, weekKey);
     const missingCourses = rows
-      .filter((r) => r.course_status !== '已完课')
+      .filter((r) => !isCompletedAfterMakeup(r, followUps))
       .map((r) => r.course_name)
       .join('、');
     const missingParts = Array.from(
       new Set(
         rows
+          .filter((r) => !isCompletedAfterMakeup(r, followUps))
           .map((r) => r.missing_parts)
           .filter(Boolean)
           .flatMap((s) => s.split('、'))
@@ -184,7 +190,10 @@ export function aggregateWeeklyStudents(
  * STRICT ANCHOR RULE: Builds unique student roster strictly from completion table IDs.
  * Every OJ metric, chart, and matrix only counts students in this roster.
  */
-export function buildAnchoredRoster(records: CompletionRecord[]): AnchoredRosterStudent[] {
+export function buildAnchoredRoster(
+  records: CompletionRecord[],
+  followUps: Record<string, FollowUpStatus> = {}
+): AnchoredRosterStudent[] {
   const byId = new Map<string, CompletionRecord[]>();
   for (const r of records) {
     const sid = normalizeStudentId(r.student_id);
@@ -198,13 +207,13 @@ export function buildAnchoredRoster(records: CompletionRecord[]): AnchoredRoster
     const sorted = list.slice().sort((a, b) => b.scheduled_date.localeCompare(a.scheduled_date));
     const latest = sorted[0];
     const total = list.length;
-    const completed = list.filter((r) => r.course_status === '已完课').length;
+    const completed = list.filter((r) => isCompletedAfterMakeup(r, followUps)).length;
     const attended = list.filter((r) => r.course_status !== '未到课').length;
     const absent = list.filter((r) => r.course_status === '未到课').length;
     const latestWeek = mondayKey(latest.scheduled_date);
     const latestWeekRecs = list.filter((r) => mondayKey(r.scheduled_date) === latestWeek);
     let latestStatus: CourseStatus = '未到课';
-    if (latestWeekRecs.every((r) => r.course_status === '已完课')) latestStatus = '已完课';
+    if (latestWeekRecs.every((r) => isCompletedAfterMakeup(r, followUps))) latestStatus = '已完课';
     else if (latestWeekRecs.some((r) => r.course_status !== '未到课')) latestStatus = '到课未完课';
 
     out.push({
@@ -229,11 +238,14 @@ export function buildAnchoredRoster(records: CompletionRecord[]): AnchoredRoster
   );
 }
 
+export const QUADRANT_COMPLETION_THRESHOLD = 0.75;
+export const QUADRANT_AC_THRESHOLD = 0.5;
+
 export function classifyQuadrant(
   completionRate: number,
   acRate: number,
-  compThreshold = 0.75,
-  acThreshold = 0.5
+  compThreshold = QUADRANT_COMPLETION_THRESHOLD,
+  acThreshold = QUADRANT_AC_THRESHOLD
 ): QuadrantId {
   const highComp = completionRate >= compThreshold;
   const highAc = acRate >= acThreshold;
@@ -311,6 +323,14 @@ export const RISK_META: Record<
   },
 };
 
+export const DEFAULT_COURSE_RISK_WEIGHT = 55;
+
+export function normalizeCourseRiskWeight(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100
+    ? value
+    : DEFAULT_COURSE_RISK_WEIGHT;
+}
+
 export interface RiskEvalInput {
   courseStatus: CourseStatus;
   completionRate: number;
@@ -323,9 +343,12 @@ export interface RiskEvalInput {
 
 /**
  * Evaluates a student's composite academic risk (0-100) from both
- * Course Completion (up to 55 pts) and OJ Training (up to 45 pts).
+ * Course Completion and OJ Training, weighted by their configured shares.
  */
-export function evaluateStudentRisk(input: RiskEvalInput): StudentRiskInfo {
+export function evaluateStudentRisk(
+  input: RiskEvalInput,
+  courseWeight = DEFAULT_COURSE_RISK_WEIGHT
+): StudentRiskInfo {
   const reasons: string[] = [];
   let courseScore = 0;
 
@@ -345,26 +368,30 @@ export function evaluateStudentRisk(input: RiskEvalInput): StudentRiskInfo {
 
   let totalScore = 0;
   if (input.hasOjData) {
+    if (courseWeight === 0) reasons.length = 0;
+    const includeOjReasons = courseWeight < 100;
     let ojScore = 0;
     if (!input.ojMatched) {
       ojScore += 32;
-      reasons.push('无 OJ 训练记录');
+      if (includeOjReasons) reasons.push('无 OJ 训练记录');
     } else if ((input.ojAttempt ?? 0) === 0) {
       ojScore += 28;
-      reasons.push('OJ 零提交');
+      if (includeOjReasons) reasons.push('OJ 零提交');
     } else {
       const acRate = Math.max(0, Math.min(1, input.ojAcRate ?? 0));
       ojScore += Math.round((1 - acRate) * 26);
-      if (acRate < 0.5) {
+      if (includeOjReasons && acRate < 0.5) {
         reasons.push(`OJ AC率 ${(acRate * 100).toFixed(0)}%`);
       }
     }
     const cheats = input.ojCheatCount ?? 0;
     if (cheats > 0) {
       ojScore += Math.min(18, cheats * 12);
-      reasons.push(`AI 作弊标记 ${cheats} 处`);
+      if (includeOjReasons) reasons.push(`AI 作弊标记 ${cheats} 处`);
     }
-    totalScore = Math.min(100, courseScore + Math.min(45, ojScore));
+    const courseContribution = courseWeight * (courseScore / 55);
+    const ojContribution = (100 - courseWeight) * (Math.min(45, ojScore) / 45);
+    totalScore = Math.round(courseContribution + ojContribution);
   } else {
     totalScore = Math.min(100, Math.round((courseScore / 55) * 100));
   }
@@ -375,7 +402,9 @@ export function evaluateStudentRisk(input: RiskEvalInput): StudentRiskInfo {
   else if (totalScore >= 22) risk_level = '中风险';
 
   if (!reasons.length) {
-    reasons.push(input.hasOjData ? '完课与 OJ 训练均正常' : '完课情况正常');
+    if (!input.hasOjData || courseWeight === 100) reasons.push('完课情况正常');
+    else if (courseWeight === 0) reasons.push('OJ 训练情况正常');
+    else reasons.push('完课与 OJ 训练均正常');
   }
 
   return {
@@ -412,8 +441,9 @@ export function computeOjAnalytics(
   roster: AnchoredRosterStudent[],
   source: OjTrainingSource | null,
   ojNotes: Record<string, StudentOjNote>,
-  compThreshold = 0.75,
-  acThreshold = 0.5
+  compThreshold = QUADRANT_COMPLETION_THRESHOLD,
+  acThreshold = QUADRANT_AC_THRESHOLD,
+  courseRiskWeight = DEFAULT_COURSE_RISK_WEIGHT
 ): OjAnalyticsResult {
   const problemsDef = source?.problems || [];
   const rawRecords = source?.records || [];
@@ -457,7 +487,7 @@ export function computeOjAnalytics(
         completionRate: rs.completion_rate,
         hasOjData,
         ojMatched: false,
-      });
+      }, courseRiskWeight);
       return {
         student_id: rs.student_id,
         student_name: rs.student_name,
@@ -534,7 +564,7 @@ export function computeOjAnalytics(
       ojAttempt: attempt,
       ojAcRate: ac_rate,
       ojCheatCount: cheat_count,
-    });
+    }, courseRiskWeight);
 
     return {
       student_id: rs.student_id,

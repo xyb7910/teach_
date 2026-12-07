@@ -441,6 +441,17 @@ export function ExamTrainingView({
     }
   };
 
+  const templateDownload = (
+    <a
+      href={`${import.meta.env.BASE_URL}exam-tracking-template.xlsx`}
+      download="比赛考级追踪模板.xlsx"
+      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+    >
+      <Download className="size-3.5" />
+      下载 Excel 模板
+    </a>
+  );
+
   const handleExportAllExcel = () => {
     exportAllDataXlsx({
       allCompletionRecords: store.allCompletionRecords,
@@ -453,6 +464,7 @@ export function ExamTrainingView({
       activeOjSource: store.activeOjSource,
       ojNotes: store.ojNotes,
       examAnalytics: store.examAnalytics,
+      courseRiskWeight: store.courseRiskWeight,
     });
     store.showToast('全量教学数据 Excel（含完课、OJ 与比赛考级）已导出');
   };
@@ -473,6 +485,7 @@ export function ExamTrainingView({
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            {templateDownload}
             <button
               type="button"
               onClick={onOpenDataHub}
@@ -510,6 +523,7 @@ export function ExamTrainingView({
         </div>
 
         <div data-export-ignore="true" className="flex flex-wrap items-center gap-2">
+          {templateDownload}
           <button
             type="button"
             onClick={() =>
@@ -1051,7 +1065,9 @@ export function ExamTrainingView({
                   <th className="py-2.5 px-2.5 whitespace-nowrap">学生 ID</th>
                   <th className="py-2.5 px-2.5 whitespace-nowrap">姓名 / 关联等级</th>
                   <th className="py-2.5 px-2.5 whitespace-nowrap">主备考等级</th>
-                  <th className="py-2.5 px-2.5 whitespace-nowrap min-w-[150px]">主等级刷题达标率</th>
+                  <th className="py-2.5 px-2.5 whitespace-nowrap min-w-[150px]">
+                    {levelFilter === 'all' || levelFilter === '__unassigned__' ? '主项目刷题进度' : '所选项目刷题进度'}
+                  </th>
                   <th className="py-2.5 px-2.5 whitespace-nowrap">备考状态</th>
                   <th className="py-2.5 px-2.5 whitespace-nowrap">目标考期 / 倒计时</th>
                   <th className="py-2.5 px-2.5 whitespace-nowrap">下次跟进提醒</th>
@@ -1071,6 +1087,9 @@ export function ExamTrainingView({
                     const riskMeta = RISK_META[s.examRiskLevel];
                     const prepDef = EXAM_PREP_DEFS.find((d) => d.name === s.prepStatus);
                     const extraLevels = s.allMatchedLevels.filter((lv) => lv !== s.primaryLevel);
+                    const displayedProgress = levelFilter === 'all' || levelFilter === '__unassigned__'
+                      ? s.primaryProgress
+                      : s.levelProgresses.find((progress) => progress.levelName === levelFilter);
                     return (
                       <tr key={s.student_id} className={`transition-colors ${getExamRowTone(s)}`}>
                         <td className="py-2.5 pl-4 pr-2 text-center">
@@ -1149,35 +1168,35 @@ export function ExamTrainingView({
                         </td>
 
                         <td className="py-2.5 px-2.5">
-                          {s.primaryProgress ? (
+                          {displayedProgress && displayedProgress.sheetCount > 0 ? (
                             <div className="space-y-1">
                               <div className="flex items-center justify-between gap-2 font-mono tabular-nums text-[11px]">
                                 <span
                                   className={`font-semibold ${
-                                    s.isAttained ? 'text-emerald-700' : 'text-slate-800'
+                                    displayedProgress.isAttained ? 'text-emerald-700' : 'text-slate-800'
                                   }`}
                                 >
-                                  {(s.acRate * 100).toFixed(0)}%
+                                  {(displayedProgress.acRate * 100).toFixed(0)}%
                                 </span>
                                 <span className="text-slate-500">
-                                  {s.solved}/{s.totalProblems} 题
+                                  {displayedProgress.solved}/{displayedProgress.totalProblems} 题
                                 </span>
                               </div>
                               <div className="relative h-1.5 bg-slate-200 rounded-full overflow-hidden">
                                 <div
                                   className={`h-full rounded-full ${
-                                    s.isAttained
+                                    displayedProgress.isAttained
                                       ? 'bg-emerald-500'
-                                      : s.acRate >= s.targetRate * 0.6
+                                      : displayedProgress.acRate >= displayedProgress.targetRate * 0.6
                                         ? 'bg-amber-500'
                                         : 'bg-rose-500'
                                   }`}
-                                  style={{ width: `${Math.min(100, s.acRate * 100)}%` }}
+                                  style={{ width: `${Math.min(100, displayedProgress.acRate * 100)}%` }}
                                 />
                                 <div
                                   className="absolute top-0 bottom-0 w-0.5 bg-slate-900/75"
-                                  style={{ left: `${Math.min(99, s.targetRate * 100)}%` }}
-                                  title={`目标达标线 ${Math.round(s.targetRate * 100)}%`}
+                                  style={{ left: `${Math.min(99, displayedProgress.targetRate * 100)}%` }}
+                                  title={`目标达标线 ${Math.round(displayedProgress.targetRate * 100)}%`}
                                 />
                               </div>
                             </div>

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>同步核桃 OJ</title>
+<style>
+  body { width: 305px; margin: 0; padding: 16px; box-sizing: border-box; font: 14px/1.5 system-ui, sans-serif; color: #17253a; }
+  h1 { font-size: 16px; margin: 0 0 10px; }
+  p { margin: 8px 0; overflow-wrap: anywhere; }
+  label, select, button { display: block; width: 100%; margin-top: 8px; font: inherit; }
+  select, button { min-height: 36px; }
+  button { border: 0; border-radius: 6px; background: #1d4ed8; color: white; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+</style>
+<h1>同步核桃 OJ 题单</h1>
+<p id="status" role="status">正在识别教学看板和核桃 OJ 标签页…</p>
+<form id="transfer" hidden>
+  <label for="training">选取已登录的题单标签页</label>
+  <select id="training" required></select>
+  <button id="sync" type="submit">拉取并同步</button>
+</form>
+<script src="popup.js" defer></script>
+</html>

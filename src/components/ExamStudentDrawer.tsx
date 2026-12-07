@@ -96,6 +96,8 @@ export function ExamStudentDrawer({
     student.levelProgresses[0] ||
     null;
 
+  const trackedLevels = store.examProfiles[student.student_id]?.trackedLevels ?? [];
+  const trackableLevelNames = [...new Set([...store.allExamLevels.map((level) => level.name), ...trackedLevels])];
   const riskMeta = RISK_META[student.examRiskLevel];
   const prepDef = EXAM_PREP_DEFS.find((d) => d.name === student.prepStatus);
   const existingTaskProblemRefs = new Set(
@@ -243,6 +245,27 @@ export function ExamStudentDrawer({
               <span className="text-[11px] text-slate-400">修改后自动保存至本地</span>
             </div>
 
+            <details className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+              <summary className="cursor-pointer text-xs font-semibold text-slate-800">管理报名的比赛和考级</summary>
+              <p className="my-2 text-xs text-slate-600">可手动追踪多个项目。已导入成绩的项目会自动显示。</p>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {trackableLevelNames.map((name) => (
+                  <label key={name} className="flex items-center gap-2 text-xs text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={trackedLevels.includes(name)}
+                      onChange={(event) => store.updateStudentExamProfile(student.student_id, {
+                        trackedLevels: event.target.checked
+                          ? [...trackedLevels, name]
+                          : trackedLevels.filter((level) => level !== name),
+                      })}
+                    />
+                    {name}
+                  </label>
+                ))}
+              </div>
+            </details>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">
@@ -267,11 +290,11 @@ export function ExamStudentDrawer({
                     自动归属（{student.primaryLevel || '暂未匹配题单'}）
                   </option>
                   {store.allExamLevels.map((lv) => {
-                    const matched = student.allMatchedLevels.includes(lv.name);
+                    const hasProgress = student.levelProgresses.some((progress) => progress.levelName === lv.name && progress.sheets.length > 0);
                     return (
                       <option key={lv.name} value={lv.name}>
                         {lv.name}
-                        {matched ? '（已有刷题记录）' : ''}
+                        {hasProgress ? '（已关联题单）' : ''}
                       </option>
                     );
                   })}

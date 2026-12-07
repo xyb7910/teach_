@@ -114,6 +114,7 @@ export function DataHubModal({ open, store, onClose, onOpenExamUpload }: DataHub
       activeOjSource: store.activeOjSource,
       ojNotes: store.ojNotes,
       examAnalytics: store.examAnalytics,
+      courseRiskWeight: store.courseRiskWeight,
     });
     store.showToast('全量教学数据 Excel（含完课、OJ 与比赛考级）已导出');
   };

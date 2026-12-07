@@ -9,6 +9,7 @@ import {
   Database,
   MoreHorizontal,
   Search,
+  SlidersHorizontal,
   Trophy,
 } from 'lucide-react';
 import type { ReminderStore } from '../hooks/useReminders';
@@ -27,6 +28,7 @@ interface TopNavProps {
   onChangePage: (page: ActivePage) => void;
   onOpenDataHub: () => void;
   onOpenVercelGuide: () => void;
+  onOpenRiskSettings: () => void;
   onOpenReminders: () => void;
   onOpenPalette: () => void;
   reminders: ReminderStore;
@@ -47,6 +49,7 @@ export function TopNav({
   onChangePage,
   onOpenDataHub,
   onOpenVercelGuide,
+  onOpenRiskSettings,
   onOpenReminders,
   onOpenPalette,
   reminders,
@@ -208,6 +211,17 @@ export function TopNav({
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setMoreOpen(false)} />
                 <div className="absolute right-0 top-[42px] z-50 w-56 p-1.5 bg-white border border-slate-200 rounded-xl shadow-[var(--shadow-pop)] animate-pop-in">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      onOpenRiskSettings();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-[12px] text-slate-700 hover:bg-slate-100"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
+                    综合风险设置
+                  </button>
                   <button
                     type="button"
                     onClick={() => {

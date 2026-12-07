@@ -63,7 +63,7 @@ export function SmartBriefBar({
         ojAttempt: oj?.attempt ?? 0,
         ojAcRate: oj?.ac_rate ?? 0,
         ojCheatCount: oj?.cheat_count ?? 0,
-      });
+      }, store.courseRiskWeight);
       if (risk.risk_level === '极高风险' || risk.risk_level === '高风险') {
         highRiskStudents.push({ id: s.student_id, name: s.student_name, score: risk.risk_score });
       }
@@ -97,6 +97,7 @@ export function SmartBriefBar({
   }, [
     store.anchoredRoster,
     store.followUps,
+    store.courseRiskWeight,
     store.ojAnalytics.students,
     store.ojAnalytics.problems.length,
     store.examAnalytics.students,

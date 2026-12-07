@@ -363,6 +363,7 @@ export interface ExamFollowLog {
 }
 
 export interface StudentExamProfile {
+  trackedLevels?: string[];
   primaryLevel: string; // '' means auto-detect from matched sheets
   prepStatus?: ExamPrepStatus;
   targetExamDate: string; // YYYY-MM-DD or ''
@@ -507,6 +508,7 @@ export interface UnifiedBackupPayload {
   followMeta: Record<string, string>;
   reasonTags: Record<string, string[]>;
   customTags: ReasonTagDef[];
+  courseRiskWeight?: number;
   ojSources: OjTrainingSource[];
   activeOjSourceId: string;
   ojNotes: Record<string, StudentOjNote>;

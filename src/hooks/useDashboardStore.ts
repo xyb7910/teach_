@@ -23,9 +23,12 @@ import {
   computeOjAnalytics,
   computeOjDeltas,
   dedupeCompletionRecords,
+  DEFAULT_COURSE_RISK_WEIGHT,
+  normalizeCourseRiskWeight,
 } from '../utils/analytics';
 import { computeExamAnalytics, DEFAULT_EMPTY_EXAM_PROFILE } from '../utils/examAnalytics';
 import { buildSampleDataset } from '../utils/sampleData';
+import type { NormalizedTrainingPayload } from '../../lib/htojProxy';
 
 const STORAGE_KEY = 'teachingDashboardUnifiedV5';
 const CRED_STORAGE_KEY = 'teachingDashboardHtojCredsV1';
@@ -45,6 +48,7 @@ interface PersistedState {
   followMeta: Record<string, string>;
   reasonTags: Record<string, string[]>;
   customTags: ReasonTagDef[];
+  courseRiskWeight: number;
   ojSources: OjTrainingSource[];
   activeOjSourceId: string;
   ojNotes: Record<string, StudentOjNote>;
@@ -80,6 +84,7 @@ function loadPersisted(): PersistedState {
         followMeta: parsed.followMeta && typeof parsed.followMeta === 'object' ? parsed.followMeta : {},
         reasonTags: parsed.reasonTags && typeof parsed.reasonTags === 'object' ? parsed.reasonTags : {},
         customTags: Array.isArray(parsed.customTags) ? parsed.customTags : [],
+        courseRiskWeight: normalizeCourseRiskWeight(parsed.courseRiskWeight),
         ojSources: Array.isArray(parsed.ojSources) ? parsed.ojSources : [],
         activeOjSourceId: typeof parsed.activeOjSourceId === 'string' ? parsed.activeOjSourceId : '',
         ojNotes: parsed.ojNotes && typeof parsed.ojNotes === 'object' ? parsed.ojNotes : {},
@@ -102,6 +107,7 @@ function loadPersisted(): PersistedState {
     followMeta: {},
     reasonTags: {},
     customTags: [],
+    courseRiskWeight: DEFAULT_COURSE_RISK_WEIGHT,
     ojSources: [],
     activeOjSourceId: '',
     ojNotes: {},
@@ -137,6 +143,7 @@ export function useDashboardStore() {
   const [followMeta, setFollowMeta] = useState<Record<string, string>>(initial.followMeta);
   const [reasonTags, setReasonTags] = useState<Record<string, string[]>>(initial.reasonTags);
   const [customTags, setCustomTags] = useState<ReasonTagDef[]>(initial.customTags);
+  const [courseRiskWeight, setCourseRiskWeight] = useState(initial.courseRiskWeight);
 
   const [ojSources, setOjSources] = useState<OjTrainingSource[]>(initial.ojSources);
   const [activeOjSourceId, setActiveOjSourceId] = useState<string>(initial.activeOjSourceId);
@@ -179,6 +186,7 @@ export function useDashboardStore() {
       followMeta,
       reasonTags,
       customTags,
+      courseRiskWeight,
       ojSources,
       activeOjSourceId,
       ojNotes,
@@ -205,6 +213,7 @@ export function useDashboardStore() {
     followMeta,
     reasonTags,
     customTags,
+    courseRiskWeight,
     ojSources,
     activeOjSourceId,
     ojNotes,
@@ -243,8 +252,8 @@ export function useDashboardStore() {
 
   // Strictly anchored roster from completion table IDs
   const anchoredRoster = useMemo(
-    () => buildAnchoredRoster(allCompletionRecords),
-    [allCompletionRecords]
+    () => buildAnchoredRoster(allCompletionRecords, followUps),
+    [allCompletionRecords, followUps]
   );
 
   const activeOjSource = useMemo(() => {
@@ -252,14 +261,24 @@ export function useDashboardStore() {
     return ojSources.find((s) => s.id === activeOjSourceId) || ojSources[0];
   }, [ojSources, activeOjSourceId]);
 
-  const allExamLevels = useMemo(
-    () => [...PRESET_EXAM_LEVELS, ...customExamLevels],
-    [customExamLevels]
-  );
+  const allExamLevels = useMemo(() => {
+    const levels = new Map([...PRESET_EXAM_LEVELS, ...customExamLevels].map((level) => [level.name, level]));
+    for (const sheet of examSheets) {
+      if (!levels.has(sheet.levelName)) {
+        levels.set(sheet.levelName, {
+          name: sheet.levelName,
+          category: '自定义',
+          targetRate: sheet.targetRate,
+          builtin: false,
+        });
+      }
+    }
+    return [...levels.values()];
+  }, [customExamLevels, examSheets]);
 
   const ojAnalytics = useMemo(
-    () => computeOjAnalytics(anchoredRoster, activeOjSource, ojNotes),
-    [anchoredRoster, activeOjSource, ojNotes]
+    () => computeOjAnalytics(anchoredRoster, activeOjSource, ojNotes, undefined, undefined, courseRiskWeight),
+    [anchoredRoster, activeOjSource, ojNotes, courseRiskWeight]
   );
 
   const examAnalytics = useMemo(
@@ -306,17 +325,38 @@ export function useDashboardStore() {
   const addCustomReasonTag = useCallback(
     (name: string) => {
       const trimmed = name.trim().slice(0, 14);
-      if (!trimmed) return;
+      if (!trimmed) {
+        showToast('请输入原因标签名称');
+        return false;
+      }
       if (allReasonTags.some((t) => t.name === trimmed)) {
         showToast('该原因标签已存在');
-        return;
+        return false;
       }
       const palette = CUSTOM_TAG_PALETTE[customTags.length % CUSTOM_TAG_PALETTE.length];
       setCustomTags((prev) => [...prev, { name: trimmed, color: palette.color, soft: palette.soft, builtin: false }]);
       showToast(`已添加原因标签「${trimmed}」`);
+      return true;
     },
     [allReasonTags, customTags.length, showToast]
   );
+
+  const renameCustomReasonTag = useCallback((previous: string, name: string) => {
+    const trimmed = name.trim().slice(0, 14);
+    if (trimmed === previous) return true;
+    if (!trimmed || allReasonTags.some((tag) => tag.name === trimmed)) {
+      showToast(trimmed ? '该原因标签已存在' : '请输入原因标签名称');
+      return false;
+    }
+    setCustomTags((prev) => prev.map((tag) => tag.name === previous ? { ...tag, name: trimmed } : tag));
+    setReasonTags((prev) => Object.fromEntries(
+      Object.entries(prev).map(([key, tags]) => [
+        key,
+        [...new Set(tags.map((tag) => tag === previous ? trimmed : tag))],
+      ])
+    ));
+    return true;
+  }, [allReasonTags, showToast]);
 
   const removeCustomReasonTag = useCallback((name: string) => {
     setCustomTags((prev) => prev.filter((t) => t.name !== name));
@@ -357,6 +397,7 @@ export function useDashboardStore() {
         followMeta?: Record<string, string>;
         reasonTags?: Record<string, string[]>;
         customTags?: ReasonTagDef[];
+        courseRiskWeight?: number;
         ojSources?: OjTrainingSource[];
         activeOjSourceId?: string;
         ojNotes?: Record<string, StudentOjNote>;
@@ -382,6 +423,9 @@ export function useDashboardStore() {
         }
       }
       if (backupMeta) {
+        if (backupMeta.courseRiskWeight !== undefined) {
+          setCourseRiskWeight(normalizeCourseRiskWeight(backupMeta.courseRiskWeight));
+        }
         if (backupMeta.reasons) setReasons((prev) => ({ ...prev, ...backupMeta.reasons }));
         if (backupMeta.followUps) setFollowUps((prev) => ({ ...prev, ...backupMeta.followUps }));
         if (backupMeta.followMeta) setFollowMeta((prev) => ({ ...prev, ...backupMeta.followMeta }));
@@ -450,6 +494,28 @@ export function useDashboardStore() {
     });
   }, []);
 
+  const applyHtojOjPayload = useCallback((payload: NormalizedTrainingPayload) => {
+    const { tid, title, sourceUrl, fetchedAt, problems, records } = payload;
+    upsertOjSource({
+      id: `htoj_${tid}`,
+      name: title || `核桃OJ 题单 #${tid}`,
+      tid,
+      sourceUrl,
+      origin: 'live',
+      updatedAt: fetchedAt,
+      problems,
+      records,
+    }, true);
+    setSyncStatus((prev) => ({
+      ...prev,
+      syncing: false,
+      lastSyncedAt: fetchedAt,
+      lastError: null,
+      lastAttempts: [],
+    }));
+    showToast(`核桃OJ 实时同步成功（${problems.length} 题 · ${records.length} 条记录）`);
+  }, [showToast, upsertOjSource]);
+
   const syncHtojNow = useCallback(
     async (overrideConfig?: Partial<LiveSyncConfig>): Promise<{ ok: boolean; message: string }> => {
       const cfg = { ...liveSyncConfig, ...overrideConfig };
@@ -481,35 +547,7 @@ export function useDashboardStore() {
           return { ok: false, message: msg };
         }
 
-        const p = data.payload as {
-          tid: string;
-          title: string;
-          sourceUrl: string;
-          fetchedAt: string;
-          problems: OjTrainingSource['problems'];
-          records: OjTrainingSource['records'];
-        };
-
-        const src: OjTrainingSource = {
-          id: `htoj_${p.tid}`,
-          name: p.title || `核桃OJ 题单 #${p.tid}`,
-          tid: p.tid,
-          sourceUrl: p.sourceUrl,
-          origin: 'live',
-          updatedAt: p.fetchedAt,
-          problems: p.problems,
-          records: p.records,
-        };
-
-        upsertOjSource(src, true);
-        setSyncStatus((prev) => ({
-          ...prev,
-          syncing: false,
-          lastSyncedAt: p.fetchedAt,
-          lastError: null,
-          lastAttempts: [],
-        }));
-        showToast(`核桃OJ 实时同步成功（${p.problems.length} 题 · ${p.records.length} 条记录）`);
+        applyHtojOjPayload(data.payload as NormalizedTrainingPayload);
         return { ok: true, message: '同步成功' };
       } catch (err) {
         const msg = err instanceof Error ? err.message : '网络请求异常';
@@ -517,7 +555,7 @@ export function useDashboardStore() {
         return { ok: false, message: msg };
       }
     },
-    [liveSyncConfig, showToast, upsertOjSource]
+    [liveSyncConfig, applyHtojOjPayload]
   );
 
   // Automatic polling timer when teacher enables interval
@@ -582,6 +620,25 @@ export function useDashboardStore() {
     setExamSheets((prev) => prev.filter((s) => s.id !== id));
   }, []);
 
+  const applyHtojExamPayload = useCallback((payload: NormalizedTrainingPayload, levelName: string, targetRate: number) => {
+    const { tid, title, sourceUrl, fetchedAt, problems, records } = payload;
+    upsertExamSheet({
+      id: `exam_htoj_${levelName}_${tid}`,
+      levelName,
+      name: title || `${levelName} 核桃OJ题单 #${tid}`,
+      mode: 'detailed',
+      origin: 'live',
+      tid,
+      sourceUrl,
+      targetRate,
+      updatedAt: fetchedAt,
+      problems,
+      detailedRecords: records,
+      summaryRecords: [],
+    });
+    showToast(`已同步「${levelName}」题单（${problems.length} 题 · ${records.length} 条记录）`);
+  }, [upsertExamSheet, showToast]);
+
   const syncHtojExamSheet = useCallback(
     async (
       levelName: string,
@@ -604,36 +661,13 @@ export function useDashboardStore() {
         if (!resp.ok || !data.ok) {
           return { ok: false, message: data.message || `同步失败（HTTP ${resp.status}）` };
         }
-        const p = data.payload as {
-          tid: string;
-          title: string;
-          sourceUrl: string;
-          fetchedAt: string;
-          problems: OjTrainingSource['problems'];
-          records: OjTrainingSource['records'];
-        };
-        const sheet: ExamSheetSource = {
-          id: `exam_htoj_${levelName}_${p.tid}`,
-          levelName,
-          name: p.title || `${levelName} 核桃OJ题单 #${p.tid}`,
-          mode: 'detailed',
-          origin: 'live',
-          tid: p.tid,
-          sourceUrl: p.sourceUrl,
-          targetRate,
-          updatedAt: p.fetchedAt,
-          problems: p.problems,
-          detailedRecords: p.records,
-          summaryRecords: [],
-        };
-        upsertExamSheet(sheet);
-        showToast(`已同步「${levelName}」题单（${p.problems.length} 题 · ${p.records.length} 条记录）`);
+        applyHtojExamPayload(data.payload as NormalizedTrainingPayload, levelName, targetRate);
         return { ok: true, message: '同步成功' };
       } catch (err) {
         return { ok: false, message: err instanceof Error ? err.message : '网络请求异常' };
       }
     },
-    [liveSyncConfig.cookie, liveSyncConfig.token, liveSyncConfig.customApiUrl, upsertExamSheet, showToast]
+    [liveSyncConfig.cookie, liveSyncConfig.token, liveSyncConfig.customApiUrl, applyHtojExamPayload]
   );
 
   const updateStudentExamProfile = useCallback(
@@ -776,6 +810,7 @@ export function useDashboardStore() {
     setFollowMeta({});
     setReasonTags({});
     setCustomTags([]);
+    setCourseRiskWeight(DEFAULT_COURSE_RISK_WEIGHT);
     setOjSources([]);
     setActiveOjSourceId('');
     setOjNotes({});
@@ -798,6 +833,7 @@ export function useDashboardStore() {
       followMeta,
       reasonTags,
       customTags,
+      courseRiskWeight,
       ojSources,
       activeOjSourceId,
       ojNotes,
@@ -818,6 +854,7 @@ export function useDashboardStore() {
     followMeta,
     reasonTags,
     customTags,
+    courseRiskWeight,
     ojSources,
     activeOjSourceId,
     ojNotes,
@@ -840,6 +877,8 @@ export function useDashboardStore() {
     reasonTags,
     customTags,
     allReasonTags,
+    courseRiskWeight,
+    setCourseRiskWeight,
     ojSources,
     activeOjSource,
     activeOjSourceId,
@@ -861,6 +900,7 @@ export function useDashboardStore() {
     setCourseRemark,
     toggleCourseReasonTag,
     addCustomReasonTag,
+    renameCustomReasonTag,
     removeCustomReasonTag,
     updateStudentOjNote,
     addCompletionSources,
@@ -868,11 +908,13 @@ export function useDashboardStore() {
     upsertOjSource,
     removeOjSource,
     syncHtojNow,
+    applyHtojOjPayload,
     addCustomExamLevel,
     removeCustomExamLevel,
     upsertExamSheet,
     removeExamSheet,
     syncHtojExamSheet,
+    applyHtojExamPayload,
     updateStudentExamProfile,
     addStudentSprintTask,
     toggleStudentSprintTask,

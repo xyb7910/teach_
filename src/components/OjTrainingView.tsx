@@ -22,11 +22,18 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_HTOJ_URL,
+  type OjMatchedStudent,
   type QuadrantId,
   type RiskLevel,
 } from '../types/dashboard';
 import type { DashboardStore } from '../hooks/useDashboardStore';
-import { escapeHtml, QUADRANT_META, RISK_META } from '../utils/analytics';
+import {
+  escapeHtml,
+  QUADRANT_AC_THRESHOLD,
+  QUADRANT_COMPLETION_THRESHOLD,
+  QUADRANT_META,
+  RISK_META,
+} from '../utils/analytics';
 import { exportAllDataXlsx, exportOjXlsx } from '../utils/parsers';
 import { exportElementAsPng } from '../utils/exportImage';
 import { EChartBox } from './EChartBox';
@@ -41,6 +48,11 @@ interface OjTrainingViewProps {
 
 type OjSubTab = 'students' | 'matrix' | 'problems' | 'cheat' | 'audit';
 type SortKey = 'risk_score' | 'solved' | 'total' | 'completion_rate' | 'cheat_count' | 'student_id' | 'class_id';
+
+const QUADRANTS: QuadrantId[] = ['Q3', 'Q1', 'Q4', 'Q2'];
+const QUADRANT_SYMBOLS: Record<QuadrantId, string> = {
+  Q1: 'circle', Q2: 'diamond', Q3: 'rect', Q4: 'triangle',
+};
 
 const AC_BUCKETS = [
   { id: '0', label: '0 题', test: (n: number) => n === 0 },
@@ -61,6 +73,7 @@ export function OjTrainingView({
   const [classFilter, setClassFilter] = useState<string>('all');
   const [matchFilter, setMatchFilter] = useState<'all' | 'matched' | 'unmatched'>('all');
   const [quadrantFilter, setQuadrantFilter] = useState<'all' | QuadrantId>('all');
+  const [selectedPoint, setSelectedPoint] = useState<string | null>(null);
   const [riskFilter, setRiskFilter] = useState<'all' | RiskLevel>('all');
   const [acBucketFilter, setAcBucketFilter] = useState<string>('all');
   const [onlyFocused, setOnlyFocused] = useState<boolean>(false);
@@ -175,97 +188,87 @@ export function OjTrainingView({
     return counts;
   }, [classScopedStudents]);
 
-  // Chart 1: Completion Rate × OJ AC Rate 4-Quadrant Scatter Plot
+  const quadrantPoints = useMemo(() => {
+    const points = new Map<string, OjMatchedStudent[]>();
+    for (const student of classScopedStudents) {
+      const key = `${student.completion_rate}:${student.solved}`;
+      const existing = points.get(key);
+      if (existing) existing.push(student);
+      else points.set(key, [student]);
+    }
+    return points;
+  }, [classScopedStudents]);
+  const pointStudents = selectedPoint ? quadrantPoints.get(selectedPoint) ?? [] : [];
+  const completionBaseline = QUADRANT_COMPLETION_THRESHOLD * 100;
+  const acBaseline = meta.problemCount * QUADRANT_AC_THRESHOLD;
+
   const quadrantOption = useMemo<echarts.EChartsOption>(() => {
-    const byQ: Record<QuadrantId, { name: string; value: [number, number, string, string, number, number, string] }[]> = {
-      Q1: [],
-      Q2: [],
-      Q3: [],
-      Q4: [],
+    const byQuadrant: Record<QuadrantId, { name: string; value: [number, number, string, number] }[]> = {
+      Q1: [], Q2: [], Q3: [], Q4: [],
     };
-    classScopedStudents.forEach((s) => {
-      // Slight deterministic jitter so overlapping points stay clickable
-      const hash = s.student_id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-      const jx = ((hash % 7) - 3) * 0.45;
-      const jy = (((hash * 3) % 7) - 3) * 0.45;
-      const x = Math.max(0, Math.min(100, +(s.completion_rate * 100 + jx).toFixed(1)));
-      const y = Math.max(0, Math.min(100, +(s.ac_rate * 100 + jy).toFixed(1)));
-      byQ[s.quadrant].push({
-        name: s.student_name,
-        value: [x, y, s.student_id, s.class_id, s.solved, meta.problemCount, s.latest_course_status],
+    for (const [key, group] of quadrantPoints) {
+      const first = group[0];
+      byQuadrant[first.quadrant].push({
+        name: group.length === 1 ? first.student_name : `${group.length} 名学员`,
+        value: [first.completion_rate * 100, first.solved, key, group.length],
       });
-    });
+    }
 
     return {
+      animation: false,
+      aria: { enabled: true, label: { description: '散点图。横轴为完课率，纵轴为通过题数。可用象限按钮筛选下方学员表。' } },
       tooltip: {
         trigger: 'item',
+        confine: true,
         formatter: (params: unknown) => {
-          const p = params as { name: string; seriesName: string; value: [number, number, string, string, number, number, string] };
-          if (!p?.value) return '';
-          const [x, y, sid, cls, solved, totalP, status] = p.value;
-          return `
-            <div style="font-weight:600;margin-bottom:4px">${escapeHtml(p.name)}（${escapeHtml(cls)} · ${escapeHtml(sid)}）</div>
-            <div>归属象限：${escapeHtml(p.seriesName)}</div>
-            <div>个人完课率：<b>${escapeHtml(x)}%</b>（最近：${escapeHtml(status)}）</div>
-            <div>OJ AC 进度：<b>${escapeHtml(solved)} / ${escapeHtml(totalP)} 题</b>（${escapeHtml(y)}%）</div>
-            <div style="color:#64748B;font-size:11px;margin-top:3px">点击圆点打开学员 360° 详情</div>
-          `;
+          const p = params as { name: string; seriesName: string; value?: [number, number, string, number] };
+          const group = p.value ? quadrantPoints.get(p.value[2]) : undefined;
+          if (!group) return '';
+          const first = group[0];
+          return [
+            `<strong>${escapeHtml(p.name)}</strong> · ${escapeHtml(p.seriesName)}`,
+            `完课率 ${(first.completion_rate * 100).toFixed(1)}% · AC ${first.solved} / ${meta.problemCount} 题`,
+            group.length > 1 ? '点击展开同一坐标的学员' :
+              first.match_type === '无OJ记录' ? '无 OJ 匹配记录' : '点击查看学员详情',
+          ].join('<br>');
         },
       },
-      legend: {
-        bottom: 0,
-        itemWidth: 10,
-        itemHeight: 10,
-        textStyle: { color: '#475569', fontSize: 11 },
-      },
-      grid: { top: 24, left: 48, right: 24, bottom: 42 },
+      grid: { top: 32, left: 47, right: 20, bottom: 45 },
       xAxis: {
-        type: 'value',
-        name: '完课率(%)',
-        nameLocation: 'middle',
-        nameGap: 24,
-        min: 0,
-        max: 100,
-        nameTextStyle: { color: '#64748B', fontSize: 11 },
-        splitLine: { lineStyle: { color: '#F1F5F9' } },
-        axisLabel: { color: '#64748B', fontSize: 11 },
+        type: 'value', name: '完课率', nameLocation: 'middle', nameGap: 29,
+        min: 0, max: 100, interval: 25,
+        axisLabel: { color: '#475569', formatter: '{value}%' },
+        splitLine: { lineStyle: { color: '#e2e8f0' } },
       },
       yAxis: {
-        type: 'value',
-        name: 'OJ AC率(%)',
-        min: 0,
-        max: 100,
-        nameTextStyle: { color: '#64748B', fontSize: 11 },
-        splitLine: { lineStyle: { color: '#F1F5F9' } },
-        axisLabel: { color: '#64748B', fontSize: 11 },
+        type: 'value', name: 'AC 题数', min: 0, max: Math.max(1, meta.problemCount), minInterval: 1,
+        axisLabel: { color: '#475569' },
+        splitLine: { lineStyle: { color: '#e2e8f0' } },
       },
-      series: (['Q1', 'Q2', 'Q3', 'Q4'] as QuadrantId[]).map((qid, idx) => ({
-        name: QUADRANT_META[qid].label,
+      series: QUADRANTS.map((qid, index) => ({
+        name: QUADRANT_META[qid].short,
         type: 'scatter',
-        symbolSize: 11,
+        symbol: QUADRANT_SYMBOLS[qid],
+        symbolSize: (value: number[]) => Math.min(28, 10 + 4 * Math.sqrt((value[3] ?? 1) - 1)),
+        clip: false,
         itemStyle: {
           color: QUADRANT_META[qid].color,
-          opacity: quadrantFilter === 'all' || quadrantFilter === qid ? 0.88 : 0.2,
-          borderColor: '#FFFFFF',
-          borderWidth: 1.5,
+          borderColor: '#fff',
+          borderWidth: 1,
         },
-        data: byQ[qid],
-        ...(idx === 0
-          ? {
-              markLine: {
-                silent: true,
-                symbol: 'none',
-                lineStyle: { type: 'dashed', color: '#94A3B8', width: 1.2 },
-                data: [
-                  { xAxis: 75, label: { formatter: '完课基准 75%', position: 'insideEndTop', color: '#64748B', fontSize: 10 } },
-                  { yAxis: 50, label: { formatter: 'AC 基准 50%', position: 'insideEndTop', color: '#64748B', fontSize: 10 } },
-                ],
-              },
-            }
-          : {}),
+        data: quadrantFilter === 'all' || quadrantFilter === qid ? byQuadrant[qid] : [],
+        ...(index === 0 && {
+          markLine: {
+            silent: true,
+            symbol: 'none',
+            label: { show: false },
+            lineStyle: { type: 'dashed', color: '#64748b', width: 1.3 },
+            data: [{ xAxis: completionBaseline }, { yAxis: acBaseline }],
+          },
+        }),
       })),
     };
-  }, [classScopedStudents, meta.problemCount, quadrantFilter]);
+  }, [quadrantPoints, meta.problemCount, quadrantFilter, completionBaseline, acBaseline]);
 
   // Chart 2: Problem Bottleneck Bar OR Difficulty Funnel
   const problemVisualOption = useMemo<echarts.EChartsOption>(() => {
@@ -613,6 +616,7 @@ export function OjTrainingView({
       activeOjSource: store.activeOjSource,
       ojNotes: store.ojNotes,
       examAnalytics: store.examAnalytics,
+      courseRiskWeight: store.courseRiskWeight,
     });
     store.showToast('全量教学数据 Excel（含完课、OJ 与比赛考级）已导出');
   };
@@ -865,46 +869,87 @@ export function OjTrainingView({
       {activeSource && (
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-5" aria-label="OJ 多维数据可视化面板">
           {/* 1. 4-Quadrant Correlation Scatter Plot */}
-          <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-5 flex flex-col">
+          <div className="lg:col-span-6 min-w-0 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">完课率 × OJ 刷题量四象限关联分析</h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  点击下方象限快速筛出“高完课低刷题”等目标学员，或点击圆点查看个人 360° 画像
+                  高完课 ≥ {completionBaseline}% · 高刷题 ≥ {Math.ceil(acBaseline)} 题（AC 率门槛 {QUADRANT_AC_THRESHOLD * 100}%）
                 </p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 mb-2">
-              {(['Q1', 'Q2', 'Q3', 'Q4'] as QuadrantId[]).map((qid) => {
+            <div className="grid grid-cols-2 gap-1.5" aria-label="按象限筛选学员">
+              {QUADRANTS.map((qid) => {
                 const info = QUADRANT_META[qid];
                 const active = quadrantFilter === qid;
                 return (
                   <button
                     key={qid}
                     type="button"
-                    onClick={() => setQuadrantFilter((cur) => (cur === qid ? 'all' : qid))}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
-                      active
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    aria-pressed={active}
+                    onClick={() => {
+                      setSelectedPoint(null);
+                      setActiveTab('students');
+                      setQuadrantFilter((current) => current === qid ? 'all' : qid);
+                    }}
+                    style={{ borderLeftColor: info.color }}
+                    className={`flex min-h-9 flex-wrap items-center justify-between gap-x-2 rounded-md border border-l-4 px-2 py-1 text-left text-xs font-medium ${
+                      active ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
                     }`}
                   >
-                    {info.label}
-                    <span className="ml-1 font-mono tabular-nums opacity-80">{quadrantCounts[qid]}</span>
+                    <span>{info.short}</span>
+                    <span className="font-mono tabular-nums">{quadrantCounts[qid]} 人</span>
                   </button>
                 );
               })}
             </div>
 
-            <EChartBox
-              option={quadrantOption}
-              height={260}
-              onChartClick={(p) => {
-                const val = p.value as [number, number, string] | undefined;
-                if (val?.[2]) onOpenStudentDrawer(val[2]);
-              }}
-            />
+            {meta.problemCount > 0 && classScopedStudents.length > 0 ? (
+              <>
+                <EChartBox
+                  option={quadrantOption}
+                  height={300}
+                  onChartClick={(params) => {
+                    const value = params.value as [number, number, string] | undefined;
+                    const group = value && quadrantPoints.get(value[2]);
+                    if (!group) return;
+                    if (group.length === 1) {
+                      setSelectedPoint(null);
+                      onOpenStudentDrawer(group[0].student_id);
+                    } else {
+                      setSelectedPoint(value[2]);
+                    }
+                  }}
+                />
+                <p className="text-xs text-slate-500">点越大，重叠的学员越多。未匹配 OJ 的学员按 0 道 AC 题显示。</p>
+              </>
+            ) : (
+              <p className="py-10 text-center text-sm text-slate-500">当前范围内暂无可绘制的题单成绩。</p>
+            )}
+
+            {pointStudents.length > 1 && (
+              <div className="mt-3 rounded-lg border border-slate-200 p-3" aria-label="同一坐标的学员">
+                <div className="flex justify-between gap-2 text-xs">
+                  <strong>同一坐标 · {pointStudents.length} 人</strong>
+                  <button type="button" onClick={() => setSelectedPoint(null)} className="text-blue-700 hover:underline">收起名单</button>
+                </div>
+                <ul className="mt-2 max-h-36 overflow-y-auto">
+                  {pointStudents.map((student) => (
+                    <li key={student.student_id}>
+                      <button
+                        type="button"
+                        onClick={() => onOpenStudentDrawer(student.student_id)}
+                        className="w-full rounded px-2 py-1.5 text-left text-xs text-blue-700 hover:bg-slate-50"
+                      >
+                        {student.student_name} · {student.class_id} · {student.student_id}
+                        {student.match_type === '无OJ记录' && ' · 无 OJ 记录'}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
 
           {/* 2. Problem Bottleneck & Difficulty Funnel */}

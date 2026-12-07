@@ -40,7 +40,7 @@ import type { MakeupScheduleRequest } from './MakeupScheduleModal';
 
 interface CompletionViewProps {
   store: DashboardStore;
-  onOpenStudentDrawer: (studentId: string, weekKey?: string) => void;
+  onOpenStudentDrawer: (studentId: string, weekKey: string, classId: string) => void;
   onOpenDataHub: () => void;
   onRequestMakeupSchedule: (req: MakeupScheduleRequest) => void;
 }
@@ -90,6 +90,7 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRe
   const [selectedWeek, setSelectedWeek] = useState<string>('');
   const [classFilter, setClassFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | CourseStatus>('all');
+  const [editingTag, setEditingTag] = useState<string | null>(null);
   const [riskFilter, setRiskFilter] = useState<'all' | RiskLevel>('all');
   const [followFilter, setFollowFilter] = useState<'all' | 'marked' | FollowUpStatus>('all');
   const [reasonFilter, setReasonFilter] = useState<string>('all');
@@ -191,11 +192,11 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRe
         ojAttempt: oj?.attempt ?? 0,
         ojAcRate: oj?.ac_rate ?? 0,
         ojCheatCount: oj?.cheat_count ?? 0,
-      });
+      }, store.courseRiskWeight);
       map.set(s.key, { ...risk, focused });
     });
     return map;
-  }, [classScopedStudents, ojStudentMap, hasOjData, store.ojNotes]);
+  }, [classScopedStudents, ojStudentMap, hasOjData, store.ojNotes, store.courseRiskWeight]);
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -215,8 +216,10 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRe
       return true;
     });
 
-    // Priority order: 🌟 starred students ALWAYS first -> risk score descending -> class & ID
-    return list.slice().sort((a, b) => {
+    return list.sort((a, b) => {
+      const aDone = a.weekly_status === '已完课';
+      const bDone = b.weekly_status === '已完课';
+      if (aDone !== bDone) return Number(aDone) - Number(bDone);
       const ra = studentRiskMap.get(a.key);
       const rb = studentRiskMap.get(b.key);
       const fa = ra?.focused ? 1 : 0;
@@ -560,6 +563,7 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRe
       activeOjSource: store.activeOjSource,
       ojNotes: store.ojNotes,
       examAnalytics: store.examAnalytics,
+      courseRiskWeight: store.courseRiskWeight,
     });
     store.showToast('全量教学数据 Excel（含完课、OJ 与比赛考级）已导出');
   };
@@ -813,14 +817,36 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRe
                   {cnt > 0 && <span className="font-mono tabular-nums ml-1 opacity-75">{cnt}</span>}
                 </button>
                 {!t.builtin && (
-                  <button
-                    type="button"
-                    onClick={() => store.removeCustomReasonTag(t.name)}
-                    title="删除自定义标签"
-                    className="ml-0.5 p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingTag(t.name);
+                        setNewTagName(t.name);
+                        setAddingTag(true);
+                      }}
+                      aria-label={`重命名原因标签 ${t.name}`}
+                      className="ml-1 px-1 py-1 text-[11px] text-blue-700 hover:underline"
+                    >
+                      编辑
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        store.removeCustomReasonTag(t.name);
+                        if (active) setReasonFilter('all');
+                        if (editingTag === t.name) {
+                          setEditingTag(null);
+                          setAddingTag(false);
+                          setNewTagName('');
+                        }
+                      }}
+                      aria-label={`删除原因标签 ${t.name}`}
+                      className="ml-0.5 p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </>
                 )}
               </div>
             );
@@ -831,18 +857,23 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRe
               className="inline-flex items-center gap-1"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (newTagName.trim()) {
-                  store.addCustomReasonTag(newTagName);
-                  setNewTagName('');
-                  setAddingTag(false);
-                }
+                const name = newTagName.trim();
+                const saved = editingTag
+                  ? store.renameCustomReasonTag(editingTag, name)
+                  : store.addCustomReasonTag(name);
+                if (!saved) return;
+                if (editingTag && reasonFilter === editingTag) setReasonFilter(name);
+                setEditingTag(null);
+                setNewTagName('');
+                setAddingTag(false);
               }}
             >
               <input
                 type="text"
                 value={newTagName}
                 onChange={(e) => setNewTagName(e.target.value)}
-                placeholder="输入新标签名"
+                placeholder="输入标签名"
+                aria-label="原因标签名称"
                 maxLength={14}
                 autoFocus
                 className="px-2 py-1 text-xs border border-blue-400 rounded-md focus:outline-none w-28"
@@ -851,12 +882,13 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRe
                 type="submit"
                 className="px-2 py-1 text-xs font-medium text-white bg-blue-600 rounded-md cursor-pointer"
               >
-                添加
+                {editingTag ? '保存' : '添加'}
               </button>
               <button
                 type="button"
                 onClick={() => {
                   setAddingTag(false);
+                  setEditingTag(null);
                   setNewTagName('');
                 }}
                 className="px-2 py-1 text-xs text-slate-500 hover:text-slate-700 cursor-pointer"
@@ -1014,7 +1046,7 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRe
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-4 py-2.5 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-medium text-slate-600">
-              默认按 ★ 重点关注 → 综合风险等级（完课 + OJ）由高到低优先展示
+              已完课排在列表底部，各组内按重点关注和综合风险排序
             </span>
             <div className="flex flex-wrap items-center gap-4 text-slate-600">
               <span className="inline-flex items-center gap-1.5">
@@ -1098,7 +1130,7 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRe
                         <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">
                           <button
                             type="button"
-                            onClick={() => onOpenStudentDrawer(s.student_id, activeWeek)}
+                            onClick={() => onOpenStudentDrawer(s.student_id, activeWeek, s.class_id)}
                             className="hover:text-blue-600 transition-colors cursor-pointer text-left"
                           >
                             {s.student_name}
@@ -1199,7 +1231,7 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRe
                         <td className="py-2.5 px-4 text-right whitespace-nowrap">
                           <button
                             type="button"
-                            onClick={() => onOpenStudentDrawer(s.student_id, activeWeek)}
+                            onClick={() => onOpenStudentDrawer(s.student_id, activeWeek, s.class_id)}
                             className="px-2.5 py-1 text-xs font-medium text-blue-600 hover:bg-white/80 rounded-md transition-colors cursor-pointer"
                           >
                             360°详情
@@ -1273,7 +1305,7 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRe
                             </button>
                             <button
                               type="button"
-                              onClick={() => onOpenStudentDrawer(s.student_id, activeWeek)}
+                              onClick={() => onOpenStudentDrawer(s.student_id, activeWeek, s.class_id)}
                               className="text-xs font-semibold text-slate-900 hover:text-blue-600 cursor-pointer truncate"
                             >
                               {s.student_name}
@@ -1331,7 +1363,7 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRe
                           </select>
                           <button
                             type="button"
-                            onClick={() => onOpenStudentDrawer(s.student_id, activeWeek)}
+                            onClick={() => onOpenStudentDrawer(s.student_id, activeWeek, s.class_id)}
                             className="text-[11px] font-medium text-blue-600 hover:underline cursor-pointer"
                           >
                             编辑备注

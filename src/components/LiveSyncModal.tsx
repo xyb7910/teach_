@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Code2, ExternalLink, FileSpreadsheet, Radio, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import { DEFAULT_HTOJ_TID, DEFAULT_HTOJ_URL } from '../types/dashboard';
 import type { DashboardStore } from '../hooks/useDashboardStore';
+import { HtojBrowserSync } from './HtojBrowserSync';
 import { parseOjExcelFile, parseOjPastedJson } from '../utils/parsers';
 
 interface LiveSyncModalProps {
@@ -103,7 +104,7 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
           <div>
             <h2 className="text-base font-bold text-slate-900">核桃OJ 实时追踪与题单接入</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              通过服务端安全代理定时拉取核桃OJ 题单，并支持 JSON 粘贴与 Excel 导入无缝兜底
+              使用当前浏览器登录同步，也可配置服务端轮询或导入成绩文件。
             </p>
           </div>
           <button
@@ -130,7 +131,7 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
               }`}
             >
               <Radio className="w-3.5 h-3.5" />
-              后端代理实时同步
+              核桃 OJ 实时同步
             </button>
             <button
               type="button"
@@ -164,6 +165,7 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
         <div className="px-6 py-4 overflow-y-auto space-y-4 text-xs">
           {tab === 'live' && (
             <>
+              <HtojBrowserSync onSync={store.applyHtojOjPayload} />
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="font-semibold text-slate-700">核桃OJ 题单链接或 tid</label>

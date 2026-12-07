@@ -656,6 +656,7 @@ export interface ParsedCompletionImport {
     followMeta?: Record<string, string>;
     reasonTags?: Record<string, string[]>;
     customTags?: ReasonTagDef[];
+    courseRiskWeight?: number;
     ojSources?: OjTrainingSource[];
     activeOjSourceId?: string;
     ojNotes?: Record<string, StudentOjNote>;
@@ -720,6 +721,7 @@ export async function parseCompletionFile(file: File): Promise<ParsedCompletionI
         followMeta: obj.followMeta as Record<string, string> | undefined,
         reasonTags: obj.reasonTags as Record<string, string[]> | undefined,
         customTags: obj.customTags as ReasonTagDef[] | undefined,
+        courseRiskWeight: typeof obj.courseRiskWeight === 'number' ? obj.courseRiskWeight : undefined,
         ojSources: obj.ojSources as OjTrainingSource[] | undefined,
         activeOjSourceId: obj.activeOjSourceId as string | undefined,
         ojNotes: obj.ojNotes as Record<string, StudentOjNote> | undefined,
@@ -850,7 +852,7 @@ function extractScoreProblemId(cellText: string, parentText: string): string | n
   const hs = cellText.trim();
   if (!hs) return null;
   const norm = normKeyLoose(hs);
-  if (norm === '题单总分' || norm === '总分' || norm === '总得分' || norm === '总成绩') return null;
+  if (['题单总分', '总分', '总得分', '总成绩', '模拟考成绩', '模拟成绩', '模考成绩'].includes(norm)) return null;
 
   // Case 1: explicit score column like "P1001得分", "T1 分数", "P1001(得分)"
   const suffixMatch = hs.match(/^(.*?)\s*[（(]?(得分|分数|成绩)[)）]?$/);
@@ -866,8 +868,8 @@ function extractScoreProblemId(cellText: string, parentText: string): string | n
   return null;
 }
 
-export async function parseOjExcelFile(file: File): Promise<OjTrainingSource> {
-  const wb = await readFileAsWorkbook(file, false);
+export async function parseOjExcelFile(file: File, workbook?: XLSX.WorkBook): Promise<OjTrainingSource> {
+  const wb = workbook ?? await readFileAsWorkbook(file, false);
   const sheetName = wb.SheetNames.includes('成绩表') ? '成绩表' : wb.SheetNames[0];
   const ws = wb.Sheets[sheetName];
   if (!ws) throw new Error('OJ 表格中没有可读工作表');
@@ -1178,6 +1180,7 @@ export interface ExportAllDataInput {
   activeOjSource: OjTrainingSource | null;
   ojNotes: Record<string, StudentOjNote>;
   examAnalytics?: ExamAnalyticsResult;
+  courseRiskWeight?: number;
 }
 
 function safeSheetName(raw: string, used: Set<string>): string {
@@ -1208,7 +1211,7 @@ export function exportAllDataXlsx(input: ExportAllDataInput): void {
   const wb = XLSX.utils.book_new();
   const usedNames = new Set<string>();
   const weeks = getAllWeeks(allCompletionRecords);
-  const activeAnalytics = computeOjAnalytics(anchoredRoster, activeOjSource, ojNotes);
+  const activeAnalytics = computeOjAnalytics(anchoredRoster, activeOjSource, ojNotes, undefined, undefined, input.courseRiskWeight);
   const ojByStudentId = new Map(activeAnalytics.students.map((s) => [s.student_id, s]));
 
   // Sheet 1: 总览汇总
@@ -1354,7 +1357,7 @@ export function exportAllDataXlsx(input: ExportAllDataInput): void {
 
   // Sheet 5+: 每个已导入 OJ 题单的逐题成绩（严格完课表 ID 口径）
   ojSources.forEach((src, sIdx) => {
-    const analytics = src.id === activeOjSource?.id ? activeAnalytics : computeOjAnalytics(anchoredRoster, src, ojNotes);
+    const analytics = src.id === activeOjSource?.id ? activeAnalytics : computeOjAnalytics(anchoredRoster, src, ojNotes, undefined, undefined, input.courseRiskWeight);
     const ojRows = analytics.students.map((s) => {
       const row: Record<string, string | number> = {
         班级: s.class_id,

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { HtojBrowserSync } from './HtojBrowserSync';
 import {
   CheckCircle2,
   FileSpreadsheet,
@@ -104,14 +105,18 @@ export function ExamSheetUploadModal({
         const lvDef = store.allExamLevels.find((l) => l.name === guessedLevel);
         const defaultTarget = lvDef?.targetRate ?? 0.8;
         const parsed = await parseExamSheetFile(file, guessedLevel, defaultTarget);
-        const counts = countMatchedInRoster(parsed);
-        nextItems.push({
-          tempId: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          fileName: file.name,
-          sheet: parsed,
-          matchedRosterCount: counts.matched,
-          rawRecordCount: counts.raw,
-        });
+        for (const sheet of parsed) {
+          const counts = countMatchedInRoster(sheet);
+          const targetRate = store.allExamLevels.find((level) => level.name === sheet.levelName)?.targetRate ??
+            (sheet.levelName === guessedLevel ? defaultTarget : 0.8);
+          nextItems.push({
+            tempId: `${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+            fileName: sheet.name,
+            sheet: { ...sheet, targetRate },
+            matchedRosterCount: counts.matched,
+            rawRecordCount: counts.raw,
+          });
+        }
       } catch (err) {
         errors.push(`${file.name}：${err instanceof Error ? err.message : '解析失败'}`);
       }
@@ -282,7 +287,7 @@ export function ExamSheetUploadModal({
                     {parsing ? '正在解析表格，请稍候...' : '点击选择多份考级/比赛题单表格（支持一次多选）'}
                   </div>
                   <div className="text-slate-500 mt-1">
-                    自动识别：① 核桃 OJ 逐题导出表（含 *得分 / ai作弊 列） · ② 通用考级汇总表（含 学生ID / AC题数 / 总题数 / 通过率 / 模拟考成绩 / 薄弱点）
+                    自动识别：① 核桃 OJ 逐题导出表（含 *得分 / ai作弊 列） · ② 通用考级汇总表。填写「比赛 / 考级」列即可一次导入多项比赛，同一学员每项比赛填写一行。
                   </div>
                 </div>
                 <input
@@ -348,6 +353,9 @@ export function ExamSheetUploadModal({
                             onChange={(e) => updateStagedLevel(item.tempId, e.target.value)}
                             className="h-8 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-800 font-medium focus:border-blue-500 focus:outline-none"
                           >
+                            {!store.allExamLevels.some((lv) => lv.name === item.sheet.levelName) && (
+                              <option value={item.sheet.levelName}>{item.sheet.levelName}（表内项目）</option>
+                            )}
                             {store.allExamLevels.map((lv) => (
                               <option key={lv.name} value={lv.name}>
                                 {lv.name}
@@ -442,6 +450,15 @@ export function ExamSheetUploadModal({
                   </button>
                 </div>
               </div>
+
+              <HtojBrowserSync
+                key={htojLevel}
+                onSync={(payload) => store.applyHtojExamPayload(
+                  payload,
+                  htojLevel,
+                  Math.max(0.3, Math.min(1, htojTargetPct / 100))
+                )}
+              />
 
               <div>
                 <label className="block font-medium text-slate-700 mb-1">核桃 OJ 题单链接或 TID</label>

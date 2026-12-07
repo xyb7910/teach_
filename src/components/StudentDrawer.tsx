@@ -17,6 +17,7 @@ import {
 interface StudentDrawerProps {
   studentId: string | null;
   focusWeek?: string;
+  focusClass?: string;
   highlightProblemIdx?: number | null;
   store: DashboardStore;
   onClose: () => void;
@@ -28,6 +29,7 @@ interface StudentDrawerProps {
 export function StudentDrawer({
   studentId,
   focusWeek,
+  focusClass,
   highlightProblemIdx,
   store,
   onClose,
@@ -57,15 +59,17 @@ export function StudentDrawer({
   if (!studentId || !rosterStudent) return null;
 
   const targetWeek = focusWeek || rosterStudent.latest_week;
-  const fKey = followKey(rosterStudent.class_id, rosterStudent.student_id, targetWeek);
-  const weekRecords = rosterStudent.records.filter((r) => mondayKey(r.scheduled_date) === targetWeek);
-  const targetWeekStatus: CourseStatus = weekRecords.length
-    ? weekRecords.every((r) => r.course_status === '已完课')
-      ? '已完课'
-      : weekRecords.some((r) => r.course_status !== '未到课')
-        ? '到课未完课'
-        : '未到课'
-    : rosterStudent.latest_status;
+  const targetClass = focusClass || rosterStudent.class_id;
+  const fKey = followKey(targetClass, rosterStudent.student_id, targetWeek);
+  const weekRecords = rosterStudent.records.filter(
+    (record) => record.class_id === targetClass && mondayKey(record.scheduled_date) === targetWeek
+  );
+  let targetWeekStatus: CourseStatus = rosterStudent.latest_status;
+  if (store.followUps[fKey] === '已补课完成' || (weekRecords.length && weekRecords.every((record) => record.course_status === '已完课'))) {
+    targetWeekStatus = '已完课';
+  } else if (weekRecords.length) {
+    targetWeekStatus = weekRecords.some((record) => record.course_status !== '未到课') ? '到课未完课' : '未到课';
+  }
   const currentFollowUp: FollowUpStatus = resolveFollowUpStatus(targetWeekStatus, store.followUps[fKey]);
   const currentReasonTags = store.reasonTags[fKey] || [];
   const currentCourseRemark = store.reasons[fKey] || '';
@@ -80,7 +84,7 @@ export function StudentDrawer({
     ojAttempt: ojStudent?.attempt ?? 0,
     ojAcRate: ojStudent?.ac_rate ?? 0,
     ojCheatCount: ojStudent?.cheat_count ?? 0,
-  });
+  }, store.courseRiskWeight);
   const riskMeta = RISK_META[riskInfo.risk_level];
 
   return (
@@ -97,7 +101,7 @@ export function StudentDrawer({
               <h2 className="text-lg font-bold text-slate-900">{rosterStudent.student_name}</h2>
               <span className="font-mono text-xs text-slate-500">{rosterStudent.student_id}</span>
               <span className="text-xs text-slate-400">·</span>
-              <span className="text-xs font-medium text-slate-700">{rosterStudent.class_id}</span>
+              <span className="text-xs font-medium text-slate-700">{targetClass}</span>
               <span
                 className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded border ${riskMeta.badge}`}
                 title={riskInfo.risk_reasons.join(' · ')}
@@ -195,7 +199,7 @@ export function StudentDrawer({
                         fKey,
                         studentId: rosterStudent.student_id,
                         studentName: rosterStudent.student_name,
-                        classId: rosterStudent.class_id,
+                        classId: targetClass,
                         weekKey: targetWeek,
                         existingRemark: currentCourseRemark,
                       });
