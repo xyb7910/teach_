@@ -1,4 +1,6 @@
-const htojHosts = ['htoj.com.cn', 'www.htoj.com.cn', 'api.htoj.com.cn'];
+import { readTrainingProgress } from './training.js';
+
+const htojHosts = ['htoj.com.cn', 'www.htoj.com.cn'];
 const statusText = document.querySelector('#status');
 const form = document.querySelector('#transfer');
 const trainingSelect = document.querySelector('#training');
@@ -8,41 +10,13 @@ function findTraining(tab) {
   if (!tab.url) return null;
   const url = new URL(tab.url);
   const tid = url.searchParams.get('tid');
-  if (url.protocol !== 'https:' || !htojHosts.includes(url.hostname) || !/^\d{4,24}$/.test(tid ?? '')) {
-    return null;
-  }
-  return { tid, label: tab.title || url.pathname };
-}
-
-async function fetchTraining(tid) {
-  const endpoints = [
-    'https://api.htoj.com.cn/cpp/admin/training/status',
-    'https://htoj.com.cn/api/cpp/admin/training/status',
-    'https://api.htoj.com.cn/api/cpp/admin/training/status',
-    'https://htoj.com.cn/cpp/admin/training/status',
-  ];
-  for (const endpoint of endpoints) {
-    try {
-      const response = await fetch(`${endpoint}?tid=${tid}`, {
-        credentials: 'include',
-        redirect: 'error',
-        cache: 'no-store',
-        headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(3500),
-      });
-      if (!response.ok) continue;
-      const raw = await response.json();
-      if (/(?:未登录|登录过期|unauthorized)/i.test(String(raw?.message || raw?.msg || ''))) continue;
-      const data = raw?.data ?? raw;
-      const hasRows = Array.isArray(data) && data.length > 0 ||
-        ['records', 'rows', 'list', 'students', 'users', 'ranklist', 'statusList']
-          .some((key) => Array.isArray(data?.[key]) && data[key].length > 0);
-      if (hasRows) return raw;
-    } catch {
-      // A failed host or non-JSON response may still have an alternate official endpoint.
-    }
-  }
-  throw new Error('未拉取到题单成绩。请确认核桃 OJ 已登录，且当前账号有权查看题单成绩。');
+  if (
+    url.protocol !== 'https:' ||
+    !htojHosts.includes(url.hostname) ||
+    !/\/admin\/training\/status\/?$/.test(url.pathname) ||
+    !/^\d{4,24}$/.test(tid ?? '')
+  ) return null;
+  return { tid, tabId: tab.id, label: tab.title || url.pathname };
 }
 
 async function initialize() {
@@ -75,8 +49,20 @@ async function initialize() {
     statusText.textContent = '正在使用当前登录状态拉取成绩…';
     try {
       const tid = trainingSelect.value;
-      if (!trainings.has(tid)) throw new Error('请选择题单。');
-      const raw = await fetchTraining(tid);
+      const training = trainings.get(tid);
+      if (!training?.tabId) throw new Error('请选择题单。');
+      let result;
+      try {
+        [{ result }] = await chrome.scripting.executeScript({
+          target: { tabId: training.tabId },
+          world: 'MAIN',
+          func: readTrainingProgress,
+          args: [tid],
+        });
+      } catch {
+        throw new Error('无法读取所选题单页。请确认标签页仍然打开，并刷新扩展后重试。');
+      }
+      if (!result?.raw) throw new Error(result?.error || '核桃 OJ 页面未返回成绩。');
       const [delivery] = await chrome.scripting.executeScript({
         target: { tabId: dashboard.id },
         func: (origin, requestId, tid, raw) => {
@@ -86,7 +72,7 @@ async function initialize() {
           window.postMessage({ type: 'teach:htoj-browser-result', requestId, tid, raw }, origin);
           return true;
         },
-        args: [dashboardOrigin, requestId, tid, raw],
+        args: [dashboardOrigin, requestId, tid, result.raw],
       });
       if (!delivery.result) throw new Error('看板的同步请求已结束。请重新发起同步。');
       statusText.textContent = '成绩已交给看板处理，请返回看板查看结果。';

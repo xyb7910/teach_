@@ -1,13 +1,12 @@
 {
   "manifest_version": 3,
   "name": "教学数据看板 · 核桃 OJ 同步",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "使用当前浏览器的核桃 OJ 登录状态，把所选题单同步到当前教学看板。",
   "permissions": ["activeTab", "scripting"],
   "host_permissions": [
     "https://htoj.com.cn/*",
-    "https://www.htoj.com.cn/*",
-    "https://api.htoj.com.cn/*"
+    "https://www.htoj.com.cn/*"
   ],
   "action": {
     "default_title": "同步核桃 OJ 题单",
