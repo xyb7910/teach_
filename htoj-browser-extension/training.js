@@ -34,15 +34,17 @@ export async function readTrainingProgress(tid) {
   if (!client) return { error: '核桃 OJ 更新了页面客户端，暂时无法自动同步。可从题单页导出成绩 Excel 后导入。' };
 
   const progressPath = '/api/code-community/api/admin/training/get-training-progress';
+  // Match the largest page size offered by HTOJ's score page.
+  const pageSize = 100;
   const problemsById = new Map();
-  const recordsById = new Map();
+  const recordsByKey = new Map();
   let expectedTotal;
   let currentPage = 1;
   do {
     let page;
     try {
       page = await client.get(progressPath, {
-        query: { tid, keyword: '', currentPage, limit: 20 },
+        query: { tid, keyword: '', currentPage, limit: pageSize },
         signal: AbortSignal.timeout(10000),
         retry: 0,
       });
@@ -64,18 +66,19 @@ export async function readTrainingProgress(tid) {
       return { error: `核桃 OJ 第 ${currentPage} 页返回了无法识别的成绩格式。` };
     }
     expectedTotal ??= total;
-    if (total !== expectedTotal || (!page.records.length && total > 0)) {
+    if (total !== expectedTotal) {
       return { error: '同步期间成绩总数发生变化，请重新拉取。' };
     }
 
+    const previousCount = recordsByKey.size;
     for (const row of page.records) {
       const uid = String(row?.userId ?? row?.uid ?? '').trim();
       if (!uid || !Array.isArray(row?.problemStatusList)) {
         return { error: `核桃 OJ 第 ${currentPage} 页的学员或逐题记录格式有变化。` };
       }
-      if (recordsById.has(uid)) {
-        return { error: `核桃 OJ 第 ${currentPage} 页返回了重复学员，未导入不完整的成绩。` };
-      }
+      // HTOJ keys table rows by uid and displays userId as the student ID.
+      const rowKey = String(row.uid ?? '').trim() || uid;
+      if (recordsByKey.has(rowKey)) continue;
 
       const byProblem = new Map();
       for (const problem of row.problemStatusList) {
@@ -88,7 +91,7 @@ export async function readTrainingProgress(tid) {
           cheat: problem.cheatTag === 1 || problem.cheatTag === '1' || problem.cheatTag === true,
         });
       }
-      recordsById.set(uid, {
+      recordsByKey.set(rowKey, {
         uid,
         username: String(row.username ?? ''),
         nickname: String(row.nickname ?? ''),
@@ -97,15 +100,20 @@ export async function readTrainingProgress(tid) {
         byProblem,
       });
     }
+    if (recordsByKey.size === previousCount && recordsByKey.size < expectedTotal) {
+      return {
+        error: `核桃 OJ 第 ${currentPage} 页没有新增成绩，只能读取 ${recordsByKey.size} / ${expectedTotal} 条。已有成绩未更新，可用题单页的「导出实时题单完成情况」下载 Excel 后导入。`,
+      };
+    }
     currentPage++;
-  } while (recordsById.size < expectedTotal);
+  } while (recordsByKey.size < expectedTotal);
 
-  if (recordsById.size !== expectedTotal) return { error: '实际拉取人数和核桃 OJ 显示的总数不一致，请重试。' };
-  if (!recordsById.size) return { error: '这份题单暂无学员成绩。' };
+  if (recordsByKey.size !== expectedTotal) return { error: '实际拉取条数和核桃 OJ 显示的总数不一致，请重试。' };
+  if (!recordsByKey.size) return { error: '这份题单暂无学员成绩。' };
   if (!problemsById.size) return { error: '这份题单暂无逐题成绩。' };
 
   const problems = [...problemsById.values()];
-  const records = [...recordsById.values()].map(({ byProblem, ...student }) => ({
+  const records = [...recordsByKey.values()].map(({ byProblem, ...student }) => ({
     ...student,
     scores: problems.map(({ id }) => byProblem.get(id)?.score ?? null),
     cheats: problems.map(({ id }) => byProblem.get(id)?.cheat ?? false),
