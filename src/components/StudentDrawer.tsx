@@ -506,6 +506,26 @@ export function StudentDrawer({
                       className="w-full h-8 px-2.5 bg-slate-50 focus:bg-white border border-slate-200 focus:border-blue-500 rounded-lg focus:outline-none"
                     />
                   </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">最近学习难度</label>
+                    <input
+                      type="text"
+                      value={prof.recentDifficulty || ''}
+                      onChange={(e) => store.upsertStudentProfile(rosterStudent.student_id, { recentDifficulty: e.target.value })}
+                      placeholder="如：进阶偏难，需放缓节奏"
+                      className="w-full h-8 px-2.5 bg-slate-50 focus:bg-white border border-slate-200 focus:border-blue-500 rounded-lg focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">学习内容重点强调</label>
+                    <input
+                      type="text"
+                      value={prof.focusContent || ''}
+                      onChange={(e) => store.upsertStudentProfile(rosterStudent.student_id, { focusContent: e.target.value })}
+                      placeholder="如：循环嵌套与二分查找边界"
+                      className="w-full h-8 px-2.5 bg-slate-50 focus:bg-white border border-slate-200 focus:border-blue-500 rounded-lg focus:outline-none"
+                    />
+                  </div>
                 </div>
               );
             })()}
@@ -556,6 +576,9 @@ export function StudentDrawer({
               const curFb = store.studentFeedbacks[feedbackKey(rosterStudent.student_id, fbPeriod)];
               const examStudent =
                 store.examAnalytics.students.find((s) => s.student_id === rosterStudent.student_id) || null;
+              const studentAssessments = store.customAssessments.filter(
+                (a) => a.studentId === rosterStudent.student_id
+              );
               const runGen = async (refine?: string) => {
                 setFbLoading(true);
                 setFbError('');
@@ -565,6 +588,9 @@ export function StudentDrawer({
                     ojStudent,
                     examStudent,
                     personalProfile: store.studentProfiles[rosterStudent.student_id] || null,
+                    assessments: studentAssessments,
+                    dimensions: store.feedbackDimensions,
+                    provincePolicies: store.provincePolicies,
                     courseRemark: currentCourseRemark,
                     reasonTags: currentReasonTags,
                     period: fbPeriod,

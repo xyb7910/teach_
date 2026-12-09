@@ -2,15 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BUILTIN_REASON_TAGS,
   CUSTOM_TAG_PALETTE,
+  DEFAULT_FEEDBACK_DIMENSIONS,
   DEFAULT_HTOJ_TID,
   DEFAULT_HTOJ_URL,
+  DEFAULT_PROVINCE_POLICIES,
   DEFAULT_RISK_WEIGHTS,
   PRESET_EXAM_LEVELS,
   type AiFeedbackConfig,
   type CompletionSource,
+  type CustomAssessmentRecord,
   type ExamFollowLogTag,
   type ExamLevelDef,
   type ExamSheetSource,
+  type FeedbackDimensionDef,
   type FeedbackPeriodId,
   type FollowUpStatus,
   type LiveSyncConfig,
@@ -62,6 +66,9 @@ interface PersistedState {
   examProfiles: Record<string, StudentExamProfile>;
   studentProfiles: Record<string, StudentPersonalProfile>;
   studentFeedbacks: Record<string, StudentPeriodFeedback>;
+  customAssessments: CustomAssessmentRecord[];
+  feedbackDimensions: FeedbackDimensionDef[];
+  provincePolicies: Record<string, string>;
   extensionsEnabled: boolean;
   aiConfigMeta: Omit<AiFeedbackConfig, 'apiKey'>;
   liveSyncMeta: {
@@ -108,6 +115,15 @@ function loadPersisted(): PersistedState {
           parsed.studentProfiles && typeof parsed.studentProfiles === 'object' ? parsed.studentProfiles : {},
         studentFeedbacks:
           parsed.studentFeedbacks && typeof parsed.studentFeedbacks === 'object' ? parsed.studentFeedbacks : {},
+        customAssessments: Array.isArray(parsed.customAssessments) ? parsed.customAssessments : [],
+        feedbackDimensions:
+          Array.isArray(parsed.feedbackDimensions) && parsed.feedbackDimensions.length
+            ? parsed.feedbackDimensions
+            : DEFAULT_FEEDBACK_DIMENSIONS,
+        provincePolicies:
+          parsed.provincePolicies && typeof parsed.provincePolicies === 'object'
+            ? { ...DEFAULT_PROVINCE_POLICIES, ...parsed.provincePolicies }
+            : { ...DEFAULT_PROVINCE_POLICIES },
         extensionsEnabled: Boolean(parsed.extensionsEnabled),
         aiConfigMeta: {
           baseUrl: parsed.aiConfigMeta?.baseUrl || 'https://api.openai.com/v1',
@@ -141,6 +157,9 @@ function loadPersisted(): PersistedState {
     examProfiles: {},
     studentProfiles: {},
     studentFeedbacks: {},
+    customAssessments: [],
+    feedbackDimensions: DEFAULT_FEEDBACK_DIMENSIONS,
+    provincePolicies: { ...DEFAULT_PROVINCE_POLICIES },
     extensionsEnabled: false,
     aiConfigMeta: {
       baseUrl: 'https://api.openai.com/v1',
@@ -193,6 +212,15 @@ export function useDashboardStore() {
   );
   const [studentFeedbacks, setStudentFeedbacks] = useState<Record<string, StudentPeriodFeedback>>(
     initial.studentFeedbacks
+  );
+  const [customAssessments, setCustomAssessments] = useState<CustomAssessmentRecord[]>(
+    initial.customAssessments
+  );
+  const [feedbackDimensions, setFeedbackDimensions] = useState<FeedbackDimensionDef[]>(
+    initial.feedbackDimensions
+  );
+  const [provincePolicies, setProvincePolicies] = useState<Record<string, string>>(
+    initial.provincePolicies
   );
   const [extensionsEnabled, setExtensionsEnabledState] = useState<boolean>(initial.extensionsEnabled);
   const [aiConfig, setAiConfigState] = useState<AiFeedbackConfig>(() => {
@@ -252,6 +280,9 @@ export function useDashboardStore() {
       examProfiles,
       studentProfiles,
       studentFeedbacks,
+      customAssessments,
+      feedbackDimensions,
+      provincePolicies,
       extensionsEnabled,
       aiConfigMeta: {
         baseUrl: aiConfig.baseUrl,
@@ -289,6 +320,9 @@ export function useDashboardStore() {
     examProfiles,
     studentProfiles,
     studentFeedbacks,
+    customAssessments,
+    feedbackDimensions,
+    provincePolicies,
     extensionsEnabled,
     aiConfig.baseUrl,
     aiConfig.model,
@@ -373,6 +407,92 @@ export function useDashboardStore() {
       showToast(next ? '已开启扩展功能（学生档案与 AI 学习反馈）' : '已收起扩展功能，恢复日常视图');
       return next;
     });
+  }, [showToast]);
+
+  const importCustomAssessmentsBatch = useCallback(
+    (items: CustomAssessmentRecord[], mode: 'append' | 'replace' = 'append') => {
+      setCustomAssessments((prev) => (mode === 'replace' ? items : [...prev, ...items]));
+      showToast(`已导入 ${items.length} 条自定义考核记录`);
+    },
+    [showToast]
+  );
+
+  const addCustomAssessment = useCallback(
+    (item: Omit<CustomAssessmentRecord, 'id' | 'importedAt'>) => {
+      const rec: CustomAssessmentRecord = {
+        ...item,
+        id: `ca_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        importedAt: new Date().toISOString(),
+      };
+      setCustomAssessments((prev) => [rec, ...prev]);
+      showToast(`已添加考核记录「${rec.assessmentName}」`);
+    },
+    [showToast]
+  );
+
+  const removeCustomAssessment = useCallback((id: string) => {
+    setCustomAssessments((prev) => prev.filter((x) => x.id !== id));
+  }, []);
+
+  const addFeedbackDimension = useCallback(
+    (name: string, guide: string) => {
+      const trimmed = name.trim().slice(0, 18);
+      if (!trimmed) return;
+      if (feedbackDimensions.some((d) => d.name === trimmed)) {
+        showToast('该反馈维度已存在');
+        return;
+      }
+      setFeedbackDimensions((prev) => [
+        ...prev,
+        {
+          id: `dim_${Date.now().toString(36)}`,
+          name: trimmed,
+          guide: guide.trim() || `针对「${trimmed}」维度给出具体诊断与可执行建议`,
+          enabled: true,
+          builtin: false,
+        },
+      ]);
+      showToast(`已新增反馈维度「${trimmed}」`);
+    },
+    [feedbackDimensions, showToast]
+  );
+
+  const toggleFeedbackDimension = useCallback((id: string) => {
+    setFeedbackDimensions((prev) =>
+      prev.map((d) => (d.id === id ? { ...d, enabled: !d.enabled } : d))
+    );
+  }, []);
+
+  const updateFeedbackDimension = useCallback(
+    (id: string, patch: Partial<Pick<FeedbackDimensionDef, 'name' | 'guide' | 'enabled'>>) => {
+      setFeedbackDimensions((prev) => prev.map((d) => (d.id === id ? { ...d, ...patch } : d)));
+    },
+    []
+  );
+
+  const removeFeedbackDimension = useCallback((id: string) => {
+    setFeedbackDimensions((prev) => prev.filter((d) => d.id !== id || d.builtin));
+  }, []);
+
+  const resetFeedbackDimensions = useCallback(() => {
+    setFeedbackDimensions(DEFAULT_FEEDBACK_DIMENSIONS);
+    showToast('已恢复默认反馈维度');
+  }, [showToast]);
+
+  const setProvincePolicy = useCallback((province: string, content: string) => {
+    const key = province.trim();
+    if (!key) return;
+    setProvincePolicies((prev) => {
+      const next = { ...prev };
+      if (content.trim()) next[key] = content.trim();
+      else delete next[key];
+      return next;
+    });
+  }, []);
+
+  const resetProvincePolicies = useCallback(() => {
+    setProvincePolicies({ ...DEFAULT_PROVINCE_POLICIES });
+    showToast('已恢复默认省份政策参考库');
   }, [showToast]);
 
   // Persist or clear credentials strictly according to user opt-in
@@ -1119,6 +1239,9 @@ export function useDashboardStore() {
       examProfiles,
       studentProfiles,
       studentFeedbacks,
+      customAssessments,
+      feedbackDimensions,
+      provincePolicies,
       liveSyncConfig: {
         trainingUrl: liveSyncConfig.trainingUrl,
         tid: liveSyncConfig.tid,
@@ -1143,6 +1266,9 @@ export function useDashboardStore() {
     examProfiles,
     studentProfiles,
     studentFeedbacks,
+    customAssessments,
+    feedbackDimensions,
+    provincePolicies,
     extensionsEnabled,
     aiConfig.baseUrl,
     aiConfig.model,
@@ -1184,6 +1310,19 @@ export function useDashboardStore() {
     examProfiles,
     studentProfiles,
     studentFeedbacks,
+    customAssessments,
+    feedbackDimensions,
+    provincePolicies,
+    importCustomAssessmentsBatch,
+    addCustomAssessment,
+    removeCustomAssessment,
+    addFeedbackDimension,
+    toggleFeedbackDimension,
+    updateFeedbackDimension,
+    removeFeedbackDimension,
+    resetFeedbackDimensions,
+    setProvincePolicy,
+    resetProvincePolicies,
     extensionsEnabled,
     toggleExtensionsEnabled,
     aiConfig,

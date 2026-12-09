@@ -534,8 +534,79 @@ export interface StudentPersonalProfile {
   academicScore?: string;
   pastExamHistory?: string;
   noiAwards?: string;
+  recentDifficulty?: string;
+  focusContent?: string;
   updatedAt: string;
 }
+
+export interface CustomAssessmentRecord {
+  id: string;
+  studentId: string;
+  assessmentName: string;
+  date?: string;
+  score?: string;
+  difficulty?: string;
+  keyTopics?: string;
+  comment?: string;
+  importedAt: string;
+}
+
+export interface FeedbackDimensionDef {
+  id: string;
+  name: string;
+  guide: string;
+  enabled: boolean;
+  builtin: boolean;
+}
+
+export const DEFAULT_FEEDBACK_DIMENSIONS: FeedbackDimensionDef[] = [
+  {
+    id: 'dim_status',
+    name: '课程完课与刷题表现',
+    guide: '结合近期完课率、出勤/补课状态、OJ刷题量与自定义考核得分进行客观评价',
+    enabled: true,
+    builtin: true,
+  },
+  {
+    id: 'dim_difficulty',
+    name: '最近学习难度',
+    guide: '评估当前课程与题目难度是否匹配学生水平（如基础巩固/稳步进阶/挑战较高），给出节奏调整建议',
+    enabled: true,
+    builtin: true,
+  },
+  {
+    id: 'dim_focus',
+    name: '学习内容重点强调',
+    guide: '明确指出近期必须重点攻克的核心知识点、易错边界、卡点题型及可落地的练习动作',
+    enabled: true,
+    builtin: true,
+  },
+  {
+    id: 'dim_exam_next',
+    name: '后续考级比赛建议',
+    guide: '结合历史考级、信奥获奖与当前达标率，规划下一步 GESP / CSP-J/S / 蓝桥杯等目标等级与时间节点',
+    enabled: true,
+    builtin: true,
+  },
+  {
+    id: 'dim_local_policy',
+    name: '当地的政策与升学参考',
+    guide: '结合学生所在省份的中考科技特长生、CSP-J/S 认证、白名单赛事及强基/综合评价政策给出针对性建议',
+    enabled: true,
+    builtin: true,
+  },
+];
+
+export const DEFAULT_PROVINCE_POLICIES: Record<string, string> = {
+  北京: '北京海淀/西城等区重点中学普遍关注信息学特长生，CSP-J/S 一等奖及 NOIP 奖项在“1+3”培养、校额到校及科技特长生招生中认可度极高；建议小学高年级完成 GESP 4-5 级并冲刺 CSP-J 一等。',
+  上海: '上海名额分配综合评价与“四校八大”科技特长生重视编程与算法素养，CSP-J/S 成绩及白名单赛事（蓝桥杯等）是重要能力佐证，建议初一前夯实 CSP-J 一等水平。',
+  浙江: '浙江信息学氛围浓厚，杭州/宁波等地重高保送及科技特长生对 CSP-J/S 一等、NOIP 省一要求较高；建议紧跟校内/机构进阶节奏，注重高频模拟赛与代码一次过率。',
+  江苏: '江苏南京、苏州、无锡等地重点高中科技特长生与创新班高度认可 CSP-J/S 及 NOIP 获奖，GESP 3-4 级可用于衔接高阶算法组，建议初二前冲击 CSP-S 奖项。',
+  广东: '广东广深地区重点中学（如华附、省实、深中等）在自主招生与科技特长生选拔中看重 CSP-J/S 与 NOIP 成绩，建议尽早通过 GESP 考级以赛促学并积累复赛经验。',
+  四川: '成都“四七九”等重点高中设有信息学竞赛班与科技特长生通道，CSP-J/S 复赛一等奖是核心敲门砖，建议提前系统训练动态规划、图论与数据结构。',
+  湖南: '湖南长沙四大名校信奥梯队建设成熟，科技特长生与拔尖人才选拔注重 CSP-S 及 NOIP 高分表现，建议保持高强度刷题与周赛复盘。',
+  山东: '山东济南、青岛等地重点高中重视信息学奥赛与强基计划衔接，CSP-J/S 与全国白名单赛事获奖记录在综合素质评价中具有明显优势。',
+};
 
 export type FeedbackPeriodId = 'regular' | 'pre_exam' | 'post_exam' | 'term_summary';
 
@@ -581,6 +652,9 @@ export interface UnifiedBackupPayload {
   examProfiles?: Record<string, StudentExamProfile>;
   studentProfiles?: Record<string, StudentPersonalProfile>;
   studentFeedbacks?: Record<string, StudentPeriodFeedback>;
+  customAssessments?: CustomAssessmentRecord[];
+  feedbackDimensions?: FeedbackDimensionDef[];
+  provincePolicies?: Record<string, string>;
   liveSyncConfig?: Partial<LiveSyncConfig>;
 }
 

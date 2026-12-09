@@ -1,7 +1,11 @@
 import {
+  DEFAULT_FEEDBACK_DIMENSIONS,
+  DEFAULT_PROVINCE_POLICIES,
   FEEDBACK_PERIODS,
   type AiFeedbackConfig,
   type AnchoredRosterStudent,
+  type CustomAssessmentRecord,
+  type FeedbackDimensionDef,
   type FeedbackPeriodId,
   type OjMatchedStudent,
   type StudentExamSummary,
@@ -13,6 +17,9 @@ export interface FeedbackContext {
   ojStudent?: OjMatchedStudent | null;
   examStudent?: StudentExamSummary | null;
   personalProfile?: StudentPersonalProfile | null;
+  assessments?: CustomAssessmentRecord[];
+  dimensions?: FeedbackDimensionDef[];
+  provincePolicies?: Record<string, string>;
   courseRemark?: string;
   reasonTags?: string[];
   period: FeedbackPeriodId;
@@ -32,8 +39,54 @@ export function feedbackKey(studentId: string, period: FeedbackPeriodId): string
   return `${studentId}::${period}`;
 }
 
-export function buildStudentContextSummary(ctx: Omit<FeedbackContext, 'config' | 'existingContent' | 'refineInstruction'>): string {
-  const { student, ojStudent, examStudent, personalProfile, courseRemark, reasonTags, period } = ctx;
+export function resolveProvincePolicy(
+  province: string | undefined,
+  policies: Record<string, string> = DEFAULT_PROVINCE_POLICIES
+): string {
+  const p = (province || '').trim();
+  if (!p) {
+    return '暂未录入所在省份：全国范围内 GESP 考级（1-8级）与 CSP-J/S、蓝桥杯等白名单赛事为各地信息学能力认证与科技特长生升学的重要参考。';
+  }
+  for (const [key, text] of Object.entries(policies)) {
+    if (p.includes(key) || key.includes(p)) {
+      return `【${key}地区政策参考】${text}`;
+    }
+  }
+  return `【${p}地区政策参考】建议关注当地教育部门及重点中学官网发布的科技特长生招生简章，优先准备 CCF CSP-J/S、GESP 等级认证及教育部白名单信息学赛事。`;
+}
+
+export function inferRecentDifficulty(ctx: {
+  personalProfile?: StudentPersonalProfile | null;
+  ojStudent?: OjMatchedStudent | null;
+  assessments?: CustomAssessmentRecord[];
+}): string {
+  if (ctx.personalProfile?.recentDifficulty?.trim()) {
+    return ctx.personalProfile.recentDifficulty.trim();
+  }
+  const latestAssessDiff = ctx.assessments?.[0]?.difficulty;
+  if (latestAssessDiff) return latestAssessDiff;
+  if (ctx.ojStudent) {
+    if (ctx.ojStudent.ac_rate >= 0.8) return '当前难度偏轻松，可适当提升挑战度';
+    if (ctx.ojStudent.ac_rate >= 0.5) return '难度适中，稳步吸收中';
+    if (ctx.ojStudent.attempt > 0) return '当前题目有一定挑战，需放慢节奏夯实基础';
+  }
+  return '常规进阶难度';
+}
+
+export function buildStudentContextSummary(
+  ctx: Omit<FeedbackContext, 'config' | 'existingContent' | 'refineInstruction'>
+): string {
+  const {
+    student,
+    ojStudent,
+    examStudent,
+    personalProfile,
+    assessments = [],
+    provincePolicies = DEFAULT_PROVINCE_POLICIES,
+    courseRemark,
+    reasonTags,
+    period,
+  } = ctx;
   const periodDef = FEEDBACK_PERIODS.find((p) => p.id === period) || FEEDBACK_PERIODS[0];
 
   const lines: string[] = [
@@ -48,6 +101,8 @@ export function buildStudentContextSummary(ctx: Omit<FeedbackContext, 'config' |
       personalProfile.academicScore && `在校成绩：${personalProfile.academicScore}`,
       personalProfile.pastExamHistory && `之前考级：${personalProfile.pastExamHistory}`,
       personalProfile.noiAwards && `信奥赛获奖：${personalProfile.noiAwards}`,
+      personalProfile.recentDifficulty && `最近学习难度：${personalProfile.recentDifficulty}`,
+      personalProfile.focusContent && `教师重点强调内容：${personalProfile.focusContent}`,
     ].filter(Boolean);
     if (pParts.length) lines.push(`【个人背景档案】${pParts.join('｜')}`);
   }
@@ -65,6 +120,18 @@ export function buildStudentContextSummary(ctx: Omit<FeedbackContext, 'config' |
     if (ojStudent.cheat_count > 0) lines.push(`【OJ 异常提醒】存在 ${ojStudent.cheat_count} 处疑似代码雷同/AI作弊标记`);
   }
 
+  if (assessments.length > 0) {
+    const assessLines = assessments
+      .slice(0, 4)
+      .map(
+        (a) =>
+          `${a.assessmentName}${a.date ? `(${a.date})` : ''}：${a.score || '已参评'}${
+            a.difficulty ? `，难度[${a.difficulty}]` : ''
+          }${a.keyTopics ? `，重点[${a.keyTopics}]` : ''}${a.comment ? `，评语：${a.comment}` : ''}`
+      );
+    lines.push(`【自定义考核记录】${assessLines.join('；')}`);
+  }
+
   if (examStudent && examStudent.allMatchedLevels.length > 0) {
     const levelSummary = examStudent.levelProgresses
       .map((lp) => `${lp.levelName}（AC率 ${(lp.acRate * 100).toFixed(0)}%，目标 ${(lp.targetRate * 100).toFixed(0)}%）`)
@@ -72,102 +139,123 @@ export function buildStudentContextSummary(ctx: Omit<FeedbackContext, 'config' |
     lines.push(`【比赛考级备考】备考状态：${examStudent.prepStatus}；关联等级进度：${levelSummary}`);
   }
 
+  lines.push(`【当地政策背景】${resolveProvincePolicy(personalProfile?.province, provincePolicies)}`);
   return lines.join('\n');
 }
 
 export function generateLocalRuleFeedback(ctx: Omit<FeedbackContext, 'config'>): string {
-  const { student, ojStudent, examStudent, personalProfile, reasonTags, period, existingContent, refineInstruction } = ctx;
+  const {
+    student,
+    ojStudent,
+    examStudent,
+    personalProfile,
+    assessments = [],
+    dimensions = DEFAULT_FEEDBACK_DIMENSIONS,
+    provincePolicies = DEFAULT_PROVINCE_POLICIES,
+    reasonTags,
+    period,
+    existingContent,
+    refineInstruction,
+  } = ctx;
 
   if (existingContent && refineInstruction) {
     return `${existingContent.trim()}\n\n[按「${refineInstruction}」补充建议]：建议结合 ${student.student_name} 当前 ${(student.completion_rate * 100).toFixed(0)}% 的完课率与近期练习节奏，本周重点落实 1~2 道典型错题复盘，并与家长保持每周一次进度同步。`;
   }
 
   const name = student.student_name;
+  const periodDef = FEEDBACK_PERIODS.find((p) => p.id === period) || FEEDBACK_PERIODS[0];
   const compPct = (student.completion_rate * 100).toFixed(0);
-  const bgNote = [
-    personalProfile?.schoolGrade,
-    personalProfile?.province ? `(${personalProfile.province})` : '',
-    personalProfile?.noiAwards ? `曾获 ${personalProfile.noiAwards}` : '',
-  ]
-    .filter(Boolean)
-    .join(' ');
+  const activeDims = dimensions.filter((d) => d.enabled);
+  const difficultyText = inferRecentDifficulty({ personalProfile, ojStudent, assessments });
+  const latestAssess = assessments[0];
 
-  const ojPart = ojStudent
-    ? `OJ 刷题方面已完成 ${ojStudent.solved} 题（AC 率 ${(ojStudent.ac_rate * 100).toFixed(0)}%），${
-        ojStudent.ac_rate >= 0.7
-          ? '代码实现与通过率表现稳健'
-          : ojStudent.partial > 0
-            ? `有 ${ojStudent.partial} 题停留在部分分，需重点突破边界条件与复杂度优化`
-            : '刷题投入度仍可进一步提升，建议每天保持 1~2 题的稳定手熟度'
-      }。`
-    : '当前暂未同步到近期 OJ 刷题记录，建议督促按时登录核桃OJ完成课后配套练习。';
+  const blocks: string[] = [`【${name} · ${periodDef.label}学习反馈】`];
 
-  const examPart =
-    examStudent && examStudent.allMatchedLevels.length > 0
-      ? `比赛/考级目标（${examStudent.allMatchedLevels.join('、')}）当前处于「${examStudent.prepStatus}」，主目标达标率 ${(examStudent.acRate * 100).toFixed(0)}%。`
-      : personalProfile?.pastExamHistory
-        ? `结合此前考级经历（${personalProfile.pastExamHistory}），建议提前规划下一阶段的等级进阶目标。`
+  activeDims.forEach((dim, idx) => {
+    const num = idx + 1;
+    if (dim.id === 'dim_status') {
+      const assessNote = latestAssess
+        ? ` 最近一次考核「${latestAssess.assessmentName}」表现：${latestAssess.score || '已完成'}${
+            latestAssess.comment ? `（${latestAssess.comment}）` : ''
+          }。`
         : '';
+      const ojNote = ojStudent
+        ? `OJ 刷题完成 ${ojStudent.solved} 题（AC 率 ${(ojStudent.ac_rate * 100).toFixed(0)}%，部分分 ${ojStudent.partial} 题）。`
+        : '暂未同步近期 OJ 刷题记录。';
+      blocks.push(
+        `${num}. 【${dim.name}】${name}近期总体完课率 ${compPct}%（最近：${student.latest_status}）${
+          reasonTags?.length ? `，需关注原因：${reasonTags.join('、')}` : ''
+        }。${ojNote}${assessNote}`
+      );
+      return;
+    }
 
-  if (period === 'regular') {
-    return [
-      `【${name} · 平时课后学习反馈】`,
-      `1. 课堂与完课表现：${name}${bgNote ? `（${bgNote}）` : ''}近期总体完课率为 ${compPct}%（最近状态：${student.latest_status}）。${
-        reasonTags?.length ? `近期需关注原因：${reasonTags.join('、')}。` : '出勤与听课节奏整体平稳。'
-      }`,
-      `2. 练习与薄弱分析：${ojPart}`,
-      `3. 下周行动建议：${
-        student.latest_status !== '已完课'
-          ? '优先安排补看缺失课程录像并完成随堂代码提交；'
-          : '继续保持按时完课习惯；'
-      }${ojStudent && ojStudent.partial > 0 ? '针对部分分题目逐一核对样例与边界数据，整理 1 份错题笔记。' : '每周保证 3 次以上独立上机调试，巩固核心语法与基础算法。'}`,
-    ].join('\n');
-  }
+    if (dim.id === 'dim_difficulty') {
+      const advice =
+        ojStudent && ojStudent.ac_rate < 0.5
+          ? '当前综合题难度对学生有一定门槛，建议先巩固课堂例题与基础模板题，避免盲目刷难题挫伤信心。'
+          : ojStudent && ojStudent.ac_rate >= 0.8
+            ? '学生对当前课程难度适应良好，可逐步增加省赛真题或提高组专题训练以保持思维张力。'
+            : '当前学习难度与学生能力基本匹配，保持稳步推进即可。';
+      blocks.push(`${num}. 【${dim.name}】当前评估难度为「${difficultyText}」。${advice}`);
+      return;
+    }
 
-  if (period === 'pre_exam') {
-    return [
-      `【${name} · 赛前冲刺阶段反馈】`,
-      `1. 备考定位：${examPart || `${name} 近期完课率 ${compPct}%，已进入考前关键巩固期。`}`,
-      `2. 冲刺诊断：${ojPart}${
-        personalProfile?.academicScore ? ` 兼顾校内成绩（${personalProfile.academicScore}），建议采用“周末整块模拟 + 平日碎片刷题”的节奏避免冲突。` : ''
-      }`,
-      `3. 赛前 7 天重点清单：`,
-      `   - 限时完成 2 套对应等级真题/模拟卷，训练审题与时间分配；`,
-      `   - 复盘高频失分点（输入输出格式、数组越界、初始化与数据类型溢出）；`,
-      `   - 考前两天停止刷偏难新题，回归已 AC 模板题确保基础分稳拿。`,
-    ].join('\n');
-  }
+    if (dim.id === 'dim_focus') {
+      const manualFocus = personalProfile?.focusContent?.trim();
+      const assessTopics = assessments.map((a) => a.keyTopics).filter(Boolean).join('、');
+      const parts = [
+        manualFocus && `教师重点强调：${manualFocus}`,
+        assessTopics && `考核涉及核心模块：${assessTopics}`,
+        ojStudent && ojStudent.partial > 0 && `存在 ${ojStudent.partial} 道部分分卡点题，需重点复盘边界条件与时间复杂度`,
+        student.latest_status !== '已完课' && '优先补齐缺失课程录像及随堂代码提交',
+      ].filter(Boolean);
+      blocks.push(
+        `${num}. 【${dim.name}】${
+          parts.length
+            ? parts.join('；') + '。'
+            : '重点夯实核心语法、模拟枚举、基本数据结构与独立 debug 能力，做到“每题必过样例再提交”。'
+        }`
+      );
+      return;
+    }
 
-  if (period === 'post_exam') {
-    return [
-      `【${name} · 考后复盘阶段反馈】`,
-      `1. 阶段总结：${name} 在本轮学习与备考中完课率达 ${compPct}%，${examPart || ojPart}`,
-      `2. 复盘重点：建议对照考场原题与近期 OJ 卡点，把失分归因拆分为「知识点未掌握」「思路正确但代码细节失误」「时间分配失衡」三类，逐一补齐。`,
-      `3. 下一阶段规划：${
-        personalProfile?.noiAwards
-          ? `在现有获奖基础（${personalProfile.noiAwards}）上向更高组别或算法专题（DP/图论/数据结构）延伸。`
-          : '完成本次错题重做后，可逐步开启下一级考级或 CSP-J/S 基础专题训练。'
-      }`,
-    ].join('\n');
-  }
+    if (dim.id === 'dim_exam_next') {
+      const nextStep =
+        examStudent && examStudent.allMatchedLevels.length > 0
+          ? `当前主备考「${examStudent.primaryLevel || examStudent.allMatchedLevels[0]}」达标率 ${(examStudent.acRate * 100).toFixed(0)}%（状态：${examStudent.prepStatus}）。${
+              examStudent.isAttained
+                ? '已达到目标刷题标准，建议转入限时真题模拟并规划下一更高组别/等级！'
+                : '建议先集中突破未 AC 卡点题至 80% 以上，再参加下一场正式考级/比赛。'
+            }`
+          : personalProfile?.pastExamHistory || personalProfile?.noiAwards
+            ? `结合已有成绩（${[personalProfile.pastExamHistory, personalProfile.noiAwards].filter(Boolean).join('；')}），建议循序冲击下一级 GESP 认证或 CCF CSP-J/S 复赛奖项。`
+            : '建议先完成 GESP 1-4 级阶段性检验以赛促学，逐步衔接 CSP-J 普及组竞赛路径。';
+      blocks.push(`${num}. 【${dim.name}】${nextStep}`);
+      return;
+    }
 
-  return [
-    `【${name} · 学期综合评估报告】`,
-    `1. 综合画像：${name}${bgNote ? `（${bgNote}）` : ''}本学期累计完成 ${student.completed_courses}/${student.total_courses} 节课，总体完课率 ${compPct}%。${
-      personalProfile?.academicScore ? `校内学业情况：${personalProfile.academicScore}。` : ''
-    }`,
-    `2. 编程能力评估：${ojPart} ${examPart}`,
-    `3. 成长建议：孩子在逻辑理解与坚持度上具备良好潜力。下一阶段建议继续保持课堂高完课率，强化独立 debug 能力，结合目标省份（${
-      personalProfile?.province || '所在省份'
-    }）竞赛节奏制定清晰的年度考级与信奥赛里程碑。`,
-  ].join('\n');
+    if (dim.id === 'dim_local_policy') {
+      blocks.push(`${num}. 【${dim.name}】${resolveProvincePolicy(personalProfile?.province, provincePolicies)}`);
+      return;
+    }
+
+    // 教师自定义的新维度
+    blocks.push(
+      `${num}. 【${dim.name}】${dim.guide}（${name}当前完课率 ${compPct}%${
+        latestAssess ? `，近期考核 ${latestAssess.assessmentName}：${latestAssess.score || '已参评'}` : ''
+      }）。`
+    );
+  });
+
+  return blocks.join('\n');
 }
 
 export async function generateStudentFeedback(ctx: FeedbackContext): Promise<{
   content: string;
   generatedBy: 'ai' | 'local';
 }> {
-  const { config, existingContent, refineInstruction } = ctx;
+  const { config, existingContent, refineInstruction, dimensions = DEFAULT_FEEDBACK_DIMENSIONS } = ctx;
   const apiKey = config.apiKey.trim();
 
   if (!apiKey) {
@@ -180,10 +268,17 @@ export async function generateStudentFeedback(ctx: FeedbackContext): Promise<{
   const baseUrl = (config.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
   const model = config.model.trim() || 'gpt-4o-mini';
   const contextSummary = buildStudentContextSummary(ctx);
+  const enabledDims = dimensions.filter((d) => d.enabled);
+
+  const dimSpec = enabledDims
+    .map((d, i) => `${i + 1}. 【${d.name}】：${d.guide}`)
+    .join('\n');
 
   const systemPrompt = [
     '你是一位经验丰富的青少年编程（C++/信奥赛/GESP考级）教研老师，擅长结合学生画像给出专业、具体、有温度、可落地的学习反馈建议。',
-    '要求：分条清晰、直击数据事实（不要空话套话），针对学生所属省份、年级、校内成绩、历史考级与获奖、完课率与OJ表现提出具体可执行的建议。字数控制在 250~450 字之间。',
+    '请严格按以下启用的反馈维度逐条结构化输出（不要遗漏任何启用维度，也不要空话套话）：',
+    dimSpec,
+    '字数控制在 300~550 字之间。',
     config.customPrompt ? `老师额外要求：${config.customPrompt}` : '',
   ]
     .filter(Boolean)
@@ -192,7 +287,7 @@ export async function generateStudentFeedback(ctx: FeedbackContext): Promise<{
   const userPrompt =
     existingContent && refineInstruction
       ? `以下是学员的客观数据背景：\n${contextSummary}\n\n以下是目前的反馈建议草稿：\n${existingContent}\n\n请按以下要求对草稿进行编辑优化：${refineInstruction}\n直接输出优化后的最终反馈正文。`
-      : `请根据以下学员档案与学习数据，生成该时期的个性化学习反馈建议：\n\n${contextSummary}`;
+      : `请根据以下学员档案、考核记录与学习数据，按启用维度生成该时期的个性化学习反馈建议：\n\n${contextSummary}`;
 
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 35000);

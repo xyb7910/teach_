@@ -6,6 +6,7 @@ import {
   type CompletionSource,
   type CourseStatus,
   type CourseStudentWeekSummary,
+  type CustomAssessmentRecord,
   type ExamAnalyticsResult,
   type ExamLevelDef,
   type ExamSheetSource,
@@ -1762,5 +1763,98 @@ export function exportStudentFeedbacksMarkdown(
   a.download = fileName || `学员学习反馈_${isoDate(new Date())}.md`;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+/**
+ * 下载自定义考核成绩导入模板
+ */
+export function downloadCustomAssessmentTemplateXlsx(
+  roster: { student_id: string; student_name: string }[] = []
+): void {
+  const wb = XLSX.utils.book_new();
+  const s1 = roster[0] || { student_id: '20250001', student_name: '张小明' };
+  const s2 = roster[1] || { student_id: '20250002', student_name: '李华' };
+  const rows = [
+    {
+      学生ID: s1.student_id,
+      姓名: s1.student_name,
+      考核名称: '阶段模拟测试一',
+      考核日期: isoDate(new Date()),
+      '得分/等级': '88分',
+      学习难度: '进阶偏难',
+      重点知识点: '递归、二分查找、前缀和',
+      考核评语: '思路清晰，边界条件处理偶有遗漏',
+    },
+    {
+      学生ID: s2.student_id,
+      姓名: s2.student_name,
+      考核名称: '阶段模拟测试一',
+      考核日期: isoDate(new Date()),
+      '得分/等级': '72分',
+      学习难度: '适中',
+      重点知识点: '循环嵌套、数组模拟',
+      考核评语: '基础语法扎实，需加强读题与调试速度',
+    },
+  ];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), '自定义考核模板');
+  XLSX.writeFile(wb, `自定义考核记录导入模板_${isoDate(new Date())}.xlsx`);
+}
+
+/**
+ * 解析自定义考核 Excel / CSV
+ */
+export async function parseCustomAssessmentsExcel(file: File): Promise<CustomAssessmentRecord[]> {
+  const buf = await file.arrayBuffer();
+  const wb = XLSX.read(buf, { type: 'array' });
+  const sheet = wb.Sheets[wb.SheetNames[0]];
+  if (!sheet) throw new Error('未在文件中找到有效工作表');
+  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
+  if (!rows.length) throw new Error('考核表格为空');
+
+  const pick = (row: Record<string, unknown>, patterns: RegExp[]): string => {
+    for (const key of Object.keys(row)) {
+      const k = key.trim();
+      if (patterns.some((p) => p.test(k))) {
+        const val = String(row[key] ?? '').trim();
+        if (val) return val;
+      }
+    }
+    return '';
+  };
+
+  const out: CustomAssessmentRecord[] = [];
+  const now = new Date().toISOString();
+
+  rows.forEach((row, idx) => {
+    const rawId = pick(row, [/^(学生|学员)?\s*id$/i, /学号/, /uid/i]);
+    const studentId = normalizeStudentId(rawId);
+    if (!studentId) return;
+
+    const assessmentName =
+      pick(row, [/考核名称/, /考试名称/, /测试名称/, /测验/, /^名称$/]) ||
+      file.name.replace(/\.(xlsx|xls|csv)$/i, '');
+    const date = pick(row, [/日期/, /时间/]);
+    const score = pick(row, [/得分/, /成绩/, /分数/, /等级/]);
+    const difficulty = pick(row, [/难度/, /学习难度/]);
+    const keyTopics = pick(row, [/知识点/, /重点/, /考察内容/, /内容/]);
+    const comment = pick(row, [/评语/, /备注/, /评价/, /反馈/]);
+
+    out.push({
+      id: `ca_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+      studentId,
+      assessmentName,
+      date: date || undefined,
+      score: score || undefined,
+      difficulty: difficulty || undefined,
+      keyTopics: keyTopics || undefined,
+      comment: comment || undefined,
+      importedAt: now,
+    });
+  });
+
+  if (!out.length) {
+    throw new Error('未能识别到有效的「学生ID」列，请对照模板表头检查后重试');
+  }
+  return out;
 }
 
