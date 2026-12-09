@@ -4,6 +4,7 @@ import {
   CUSTOM_TAG_PALETTE,
   DEFAULT_HTOJ_TID,
   DEFAULT_HTOJ_URL,
+  DEFAULT_RISK_WEIGHTS,
   PRESET_EXAM_LEVELS,
   type CompletionSource,
   type ExamFollowLogTag,
@@ -14,6 +15,7 @@ import {
   type OjDeltaEvent,
   type OjTrainingSource,
   type ReasonTagDef,
+  type RiskWeightConfig,
   type StudentExamProfile,
   type StudentOjNote,
   type UnifiedBackupPayload,
@@ -45,6 +47,8 @@ interface PersistedState {
   followMeta: Record<string, string>;
   reasonTags: Record<string, string[]>;
   customTags: ReasonTagDef[];
+  hiddenBuiltinTags: string[];
+  riskWeights: RiskWeightConfig;
   ojSources: OjTrainingSource[];
   activeOjSourceId: string;
   ojNotes: Record<string, StudentOjNote>;
@@ -80,6 +84,11 @@ function loadPersisted(): PersistedState {
         followMeta: parsed.followMeta && typeof parsed.followMeta === 'object' ? parsed.followMeta : {},
         reasonTags: parsed.reasonTags && typeof parsed.reasonTags === 'object' ? parsed.reasonTags : {},
         customTags: Array.isArray(parsed.customTags) ? parsed.customTags : [],
+        hiddenBuiltinTags: Array.isArray(parsed.hiddenBuiltinTags) ? parsed.hiddenBuiltinTags : [],
+        riskWeights:
+          parsed.riskWeights && typeof parsed.riskWeights === 'object'
+            ? { ...DEFAULT_RISK_WEIGHTS, ...parsed.riskWeights }
+            : { ...DEFAULT_RISK_WEIGHTS },
         ojSources: Array.isArray(parsed.ojSources) ? parsed.ojSources : [],
         activeOjSourceId: typeof parsed.activeOjSourceId === 'string' ? parsed.activeOjSourceId : '',
         ojNotes: parsed.ojNotes && typeof parsed.ojNotes === 'object' ? parsed.ojNotes : {},
@@ -102,6 +111,8 @@ function loadPersisted(): PersistedState {
     followMeta: {},
     reasonTags: {},
     customTags: [],
+    hiddenBuiltinTags: [],
+    riskWeights: { ...DEFAULT_RISK_WEIGHTS },
     ojSources: [],
     activeOjSourceId: '',
     ojNotes: {},
@@ -137,6 +148,8 @@ export function useDashboardStore() {
   const [followMeta, setFollowMeta] = useState<Record<string, string>>(initial.followMeta);
   const [reasonTags, setReasonTags] = useState<Record<string, string[]>>(initial.reasonTags);
   const [customTags, setCustomTags] = useState<ReasonTagDef[]>(initial.customTags);
+  const [hiddenBuiltinTags, setHiddenBuiltinTags] = useState<string[]>(initial.hiddenBuiltinTags);
+  const [riskWeights, setRiskWeightsState] = useState<RiskWeightConfig>(initial.riskWeights);
 
   const [ojSources, setOjSources] = useState<OjTrainingSource[]>(initial.ojSources);
   const [activeOjSourceId, setActiveOjSourceId] = useState<string>(initial.activeOjSourceId);
@@ -179,6 +192,8 @@ export function useDashboardStore() {
       followMeta,
       reasonTags,
       customTags,
+      hiddenBuiltinTags,
+      riskWeights,
       ojSources,
       activeOjSourceId,
       ojNotes,
@@ -205,6 +220,8 @@ export function useDashboardStore() {
     followMeta,
     reasonTags,
     customTags,
+    hiddenBuiltinTags,
+    riskWeights,
     ojSources,
     activeOjSourceId,
     ojNotes,
@@ -234,7 +251,13 @@ export function useDashboardStore() {
     }
   }, [liveSyncConfig.rememberCredentials, liveSyncConfig.cookie, liveSyncConfig.token]);
 
-  const allReasonTags = useMemo(() => [...BUILTIN_REASON_TAGS, ...customTags], [customTags]);
+  const allReasonTags = useMemo(
+    () => [
+      ...BUILTIN_REASON_TAGS.filter((t) => !hiddenBuiltinTags.includes(t.name)),
+      ...customTags,
+    ],
+    [customTags, hiddenBuiltinTags]
+  );
 
   const allCompletionRecords = useMemo(
     () => dedupeCompletionRecords(completionSources.flatMap((s) => s.records)),
@@ -258,8 +281,8 @@ export function useDashboardStore() {
   );
 
   const ojAnalytics = useMemo(
-    () => computeOjAnalytics(anchoredRoster, activeOjSource, ojNotes),
-    [anchoredRoster, activeOjSource, ojNotes]
+    () => computeOjAnalytics(anchoredRoster, activeOjSource, ojNotes, 0.75, 0.5, riskWeights),
+    [anchoredRoster, activeOjSource, ojNotes, riskWeights]
   );
 
   const examAnalytics = useMemo(
@@ -304,19 +327,147 @@ export function useDashboardStore() {
   }, []);
 
   const addCustomReasonTag = useCallback(
-    (name: string) => {
+    (name: string, paletteIndex?: number) => {
       const trimmed = name.trim().slice(0, 14);
       if (!trimmed) return;
       if (allReasonTags.some((t) => t.name === trimmed)) {
         showToast('该原因标签已存在');
         return;
       }
-      const palette = CUSTOM_TAG_PALETTE[customTags.length % CUSTOM_TAG_PALETTE.length];
+      const idx = typeof paletteIndex === 'number' ? paletteIndex : customTags.length;
+      const palette = CUSTOM_TAG_PALETTE[idx % CUSTOM_TAG_PALETTE.length];
       setCustomTags((prev) => [...prev, { name: trimmed, color: palette.color, soft: palette.soft, builtin: false }]);
       showToast(`已添加原因标签「${trimmed}」`);
     },
     [allReasonTags, customTags.length, showToast]
   );
+
+  const renameReasonTag = useCallback(
+    (oldName: string, newName: string, paletteIndex?: number) => {
+      const trimmed = newName.trim().slice(0, 14);
+      if (!trimmed) return;
+      if (trimmed !== oldName && allReasonTags.some((t) => t.name === trimmed)) {
+        showToast('目标标签名称已存在');
+        return;
+      }
+      const palette =
+        typeof paletteIndex === 'number' ? CUSTOM_TAG_PALETTE[paletteIndex % CUSTOM_TAG_PALETTE.length] : null;
+      setCustomTags((prev) =>
+        prev.map((t) =>
+          t.name === oldName
+            ? { ...t, name: trimmed, color: palette ? palette.color : t.color, soft: palette ? palette.soft : t.soft }
+            : t
+        )
+      );
+      if (trimmed !== oldName) {
+        setReasonTags((prev) => {
+          const next: Record<string, string[]> = {};
+          Object.entries(prev).forEach(([k, arr]) => {
+            next[k] = arr.map((x) => (x === oldName ? trimmed : x));
+          });
+          return next;
+        });
+      }
+      showToast(`已更新原因标签「${trimmed}」`);
+    },
+    [allReasonTags, showToast]
+  );
+
+  const toggleBuiltinTagVisible = useCallback((name: string) => {
+    setHiddenBuiltinTags((prev) =>
+      prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name]
+    );
+  }, []);
+
+  const resetReasonTags = useCallback(() => {
+    setHiddenBuiltinTags([]);
+    showToast('已恢复全部默认原因标签');
+  }, [showToast]);
+
+  const setRiskWeights = useCallback(
+    (patch: Partial<RiskWeightConfig>) => {
+      setRiskWeightsState((prev) => ({ ...prev, ...patch }));
+    },
+    []
+  );
+
+  const resetRiskWeights = useCallback(() => {
+    setRiskWeightsState({ ...DEFAULT_RISK_WEIGHTS });
+    showToast('已恢复默认风险等级计算权重');
+  }, [showToast]);
+
+  const detectBrowserHtojConfig = useCallback((): {
+    cookie: string;
+    token: string;
+    trainingUrl: string;
+    tid: string;
+    customApiUrl: string;
+    sourcesFound: string[];
+  } => {
+    let cookie = liveSyncConfig.cookie || '';
+    let token = liveSyncConfig.token || '';
+    let trainingUrl = liveSyncConfig.trainingUrl || '';
+    let tid = liveSyncConfig.tid || '';
+    const customApiUrl = liveSyncConfig.customApiUrl || '';
+    const sourcesFound: string[] = [];
+
+    try {
+      const savedCredRaw = localStorage.getItem(CRED_STORAGE_KEY);
+      if (savedCredRaw) {
+        const p = JSON.parse(savedCredRaw) as { cookie?: string; token?: string };
+        if (p.cookie && !cookie) cookie = p.cookie;
+        if (p.token && !token) token = p.token;
+        if (p.cookie || p.token) sourcesFound.push('本地已记住的核桃OJ凭据');
+      }
+
+      if (document.cookie) {
+        const parts = document.cookie
+          .split(';')
+          .map((s) => s.trim())
+          .filter((s) => /htoj|hetao|session|token|auth/i.test(s));
+        if (parts.length && !cookie) {
+          cookie = parts.join('; ');
+          sourcesFound.push('当前域 Cookie');
+        }
+      }
+
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || k === STORAGE_KEY || k === CRED_STORAGE_KEY) continue;
+        const v = localStorage.getItem(k) || '';
+        if (/htoj|hetao|training|tid=|22527066382336/i.test(k + v)) {
+          const mTid = v.match(/tid[=:"'\s]+(\d{6,24})/i);
+          if (mTid && (!tid || tid === DEFAULT_HTOJ_TID)) {
+            tid = mTid[1];
+            trainingUrl = `https://htoj.com.cn/cpp/admin/training/status?tid=${tid}`;
+            sourcesFound.push(`浏览器存储(${k})`);
+          }
+          const mTok = v.match(/(?:Bearer\s+|token[=:"'\s]+)([A-Za-z0-9\-_.]{16,})/i);
+          if (mTok && !token) {
+            token = mTok[1];
+            sourcesFound.push(`Token(${k})`);
+          }
+        }
+      }
+    } catch {
+      // ignore storage access errors
+    }
+
+    if (activeOjSource?.tid && (!tid || tid === DEFAULT_HTOJ_TID)) {
+      tid = activeOjSource.tid;
+      trainingUrl = activeOjSource.sourceUrl || `https://htoj.com.cn/cpp/admin/training/status?tid=${tid}`;
+      sourcesFound.push(`当前题单 #${tid}`);
+    }
+
+    return {
+      cookie,
+      token,
+      trainingUrl: trainingUrl || DEFAULT_HTOJ_URL,
+      tid: tid || DEFAULT_HTOJ_TID,
+      customApiUrl,
+      sourcesFound: Array.from(new Set(sourcesFound)),
+    };
+  }, [liveSyncConfig, activeOjSource]);
 
   const removeCustomReasonTag = useCallback((name: string) => {
     setCustomTags((prev) => prev.filter((t) => t.name !== name));
@@ -656,6 +807,26 @@ export function useDashboardStore() {
     []
   );
 
+  const toggleStudentEnrolledLevel = useCallback(
+    (studentId: string, levelName: string) => {
+      setExamProfiles((prev) => {
+        const cur = prev[studentId] || { ...DEFAULT_EMPTY_EXAM_PROFILE };
+        const list = Array.isArray(cur.enrolledLevels) ? cur.enrolledLevels : [];
+        const exists = list.includes(levelName);
+        const nextList = exists ? list.filter((x) => x !== levelName) : [...list, levelName];
+        return {
+          ...prev,
+          [studentId]: {
+            ...cur,
+            enrolledLevels: nextList,
+            updatedAt: new Date().toISOString(),
+          },
+        };
+      });
+    },
+    []
+  );
+
   const addStudentSprintTask = useCallback(
     (studentId: string, text: string, problemRef?: string, levelRef?: string) => {
       const trimmed = text.trim();
@@ -798,6 +969,8 @@ export function useDashboardStore() {
       followMeta,
       reasonTags,
       customTags,
+      hiddenBuiltinTags,
+      riskWeights,
       ojSources,
       activeOjSourceId,
       ojNotes,
@@ -818,6 +991,8 @@ export function useDashboardStore() {
     followMeta,
     reasonTags,
     customTags,
+    hiddenBuiltinTags,
+    riskWeights,
     ojSources,
     activeOjSourceId,
     ojNotes,
@@ -839,7 +1014,15 @@ export function useDashboardStore() {
     followMeta,
     reasonTags,
     customTags,
+    hiddenBuiltinTags,
     allReasonTags,
+    riskWeights,
+    setRiskWeights,
+    resetRiskWeights,
+    renameReasonTag,
+    toggleBuiltinTagVisible,
+    resetReasonTags,
+    detectBrowserHtojConfig,
     ojSources,
     activeOjSource,
     activeOjSourceId,
@@ -874,6 +1057,7 @@ export function useDashboardStore() {
     removeExamSheet,
     syncHtojExamSheet,
     updateStudentExamProfile,
+    toggleStudentEnrolledLevel,
     addStudentSprintTask,
     toggleStudentSprintTask,
     removeStudentSprintTask,

@@ -1492,3 +1492,88 @@ export function exportAllDataXlsx(input: ExportAllDataInput): void {
   XLSX.writeFile(wb, `教学数据看板_全量数据_${isoDate(new Date())}.xlsx`);
 }
 
+/**
+ * 下载比赛考级 Excel 模板（支持汇总成绩表 & 逐题明细表，含同一学生多比赛示例）
+ */
+export function downloadExamTemplateXlsx(
+  mode: 'summary' | 'detailed',
+  roster: { student_id: string; student_name: string }[] = []
+): void {
+  const wb = XLSX.utils.book_new();
+  const s1 = roster[0] || { student_id: '20250001', student_name: '张小明' };
+  const s2 = roster[1] || { student_id: '20250002', student_name: '李华' };
+
+  if (mode === 'summary') {
+    const rows = [
+      {
+        学生ID: s1.student_id,
+        姓名: s1.student_name,
+        '比赛/考级名称': 'GESP 3级',
+        已AC题数: 16,
+        题单总题数: 20,
+        总分: 1600,
+        '通过率(%)': 80,
+        最近模拟分: 86,
+        薄弱点备注: '递推与模拟边界易错',
+      },
+      {
+        学生ID: s1.student_id,
+        姓名: s1.student_name,
+        '比赛/考级名称': 'CSP-J',
+        已AC题数: 9,
+        题单总题数: 15,
+        总分: 950,
+        '通过率(%)': 60,
+        最近模拟分: 74,
+        薄弱点备注: '同一学生可填多行，支持多比赛追踪',
+      },
+      {
+        学生ID: s2.student_id,
+        姓名: s2.student_name,
+        '比赛/考级名称': 'GESP 3级',
+        已AC题数: 12,
+        题单总题数: 20,
+        总分: 1250,
+        '通过率(%)': 60,
+        最近模拟分: 72,
+        薄弱点备注: '字符串处理需巩固',
+      },
+    ];
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), '考级汇总模板');
+
+    const guide = [
+      { 字段名: '学生ID', 说明: '必填，需与课程完课表中的学生ID一致' },
+      { 字段名: '姓名', 说明: '选填，辅助核对' },
+      { 字段名: '比赛/考级名称', 说明: '如 GESP 3级、CSP-J；上传时如未选等级或单文件含多比赛，可按此列识别；同一学生可对应多行不同比赛' },
+      { 字段名: '已AC题数 / 题单总题数', 说明: '用于计算刷题进度达标率' },
+      { 字段名: '最近模拟分 / 薄弱点备注', 说明: '选填，将自动同步至学员备考档案' },
+    ];
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(guide), '填写说明');
+    XLSX.writeFile(wb, `比赛考级_汇总导入模板_${isoDate(new Date())}.xlsx`);
+    return;
+  }
+
+  const detailedRows = [
+    {
+      学生ID: s1.student_id,
+      姓名: s1.student_name,
+      '比赛/考级名称': 'CSP-J',
+      'P1 购物优惠': 100,
+      'P2 序列统计': 100,
+      'P3 路径规划': 60,
+      'P4 树上DP': 0,
+    },
+    {
+      学生ID: s2.student_id,
+      姓名: s2.student_name,
+      '比赛/考级名称': 'CSP-J',
+      'P1 购物优惠': 100,
+      'P2 序列统计': 40,
+      'P3 路径规划': 0,
+      'P4 树上DP': '',
+    },
+  ];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detailedRows), '逐题得分模板');
+  XLSX.writeFile(wb, `比赛考级_逐题明细模板_${isoDate(new Date())}.xlsx`);
+}
+

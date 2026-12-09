@@ -61,6 +61,7 @@ export function OjTrainingView({
   const [classFilter, setClassFilter] = useState<string>('all');
   const [matchFilter, setMatchFilter] = useState<'all' | 'matched' | 'unmatched'>('all');
   const [quadrantFilter, setQuadrantFilter] = useState<'all' | QuadrantId>('all');
+  const [showQuadrantLabels, setShowQuadrantLabels] = useState<boolean>(false);
   const [riskFilter, setRiskFilter] = useState<'all' | RiskLevel>('all');
   const [acBucketFilter, setAcBucketFilter] = useState<string>('all');
   const [onlyFocused, setOnlyFocused] = useState<boolean>(false);
@@ -177,7 +178,14 @@ export function OjTrainingView({
 
   // Chart 1: Completion Rate × OJ AC Rate 4-Quadrant Scatter Plot
   const quadrantOption = useMemo<echarts.EChartsOption>(() => {
-    const byQ: Record<QuadrantId, { name: string; value: [number, number, string, string, number, number, string] }[]> = {
+    const byQ: Record<
+      QuadrantId,
+      {
+        name: string;
+        value: [number, number, string, string, number, number, string, number, number];
+        itemStyle?: { borderColor: string; borderWidth: number };
+      }[]
+    > = {
       Q1: [],
       Q2: [],
       Q3: [],
@@ -186,28 +194,38 @@ export function OjTrainingView({
     classScopedStudents.forEach((s) => {
       // Slight deterministic jitter so overlapping points stay clickable
       const hash = s.student_id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-      const jx = ((hash % 7) - 3) * 0.45;
-      const jy = (((hash * 3) % 7) - 3) * 0.45;
+      const jx = ((hash % 7) - 3) * 0.55;
+      const jy = (((hash * 3) % 7) - 3) * 0.55;
       const x = Math.max(0, Math.min(100, +(s.completion_rate * 100 + jx).toFixed(1)));
       const y = Math.max(0, Math.min(100, +(s.ac_rate * 100 + jy).toFixed(1)));
       byQ[s.quadrant].push({
         name: s.student_name,
-        value: [x, y, s.student_id, s.class_id, s.solved, meta.problemCount, s.latest_course_status],
+        value: [x, y, s.student_id, s.class_id, s.solved, meta.problemCount, s.latest_course_status, s.risk_score, s.focused ? 1 : 0],
+        ...(s.focused ? { itemStyle: { borderColor: '#F59E0B', borderWidth: 2.5 } } : {}),
       });
     });
+
+    const totalVisible =
+      quadrantFilter === 'all' ? classScopedStudents.length : byQ[quadrantFilter].length;
+    const shouldShowLabel = showQuadrantLabels || totalVisible <= 18;
 
     return {
       tooltip: {
         trigger: 'item',
         formatter: (params: unknown) => {
-          const p = params as { name: string; seriesName: string; value: [number, number, string, string, number, number, string] };
+          const p = params as {
+            name: string;
+            seriesName: string;
+            value: [number, number, string, string, number, number, string, number, number];
+          };
           if (!p?.value) return '';
-          const [x, y, sid, cls, solved, totalP, status] = p.value;
+          const [x, y, sid, cls, solved, totalP, status, riskScore] = p.value;
           return `
-            <div style="font-weight:600;margin-bottom:4px">${escapeHtml(p.name)}（${escapeHtml(cls)} · ${escapeHtml(sid)}）</div>
-            <div>归属象限：${escapeHtml(p.seriesName)}</div>
+            <div style="font-weight:700;margin-bottom:4px">${escapeHtml(p.name)}（${escapeHtml(cls)} · ${escapeHtml(sid)}）</div>
+            <div>归属象限：<b>${escapeHtml(p.seriesName)}</b></div>
             <div>个人完课率：<b>${escapeHtml(x)}%</b>（最近：${escapeHtml(status)}）</div>
             <div>OJ AC 进度：<b>${escapeHtml(solved)} / ${escapeHtml(totalP)} 题</b>（${escapeHtml(y)}%）</div>
+            <div>综合风险分：<b>${escapeHtml(riskScore)} 分</b></div>
             <div style="color:#64748B;font-size:11px;margin-top:3px">点击圆点打开学员 360° 详情</div>
           `;
         },
@@ -218,34 +236,57 @@ export function OjTrainingView({
         itemHeight: 10,
         textStyle: { color: '#475569', fontSize: 11 },
       },
-      grid: { top: 24, left: 48, right: 24, bottom: 42 },
+      grid: { top: 28, left: 48, right: 20, bottom: 44 },
       xAxis: {
         type: 'value',
         name: '完课率(%)',
         nameLocation: 'middle',
         nameGap: 24,
-        min: 0,
-        max: 100,
+        min: -4,
+        max: 104,
+        interval: 25,
         nameTextStyle: { color: '#64748B', fontSize: 11 },
         splitLine: { lineStyle: { color: '#F1F5F9' } },
-        axisLabel: { color: '#64748B', fontSize: 11 },
+        axisLabel: {
+          color: '#64748B',
+          fontSize: 11,
+          formatter: (val: number) => (val >= 0 && val <= 100 ? `${val}%` : ''),
+        },
       },
       yAxis: {
         type: 'value',
         name: 'OJ AC率(%)',
-        min: 0,
-        max: 100,
+        min: -4,
+        max: 104,
+        interval: 25,
         nameTextStyle: { color: '#64748B', fontSize: 11 },
         splitLine: { lineStyle: { color: '#F1F5F9' } },
-        axisLabel: { color: '#64748B', fontSize: 11 },
+        axisLabel: {
+          color: '#64748B',
+          fontSize: 11,
+          formatter: (val: number) => (val >= 0 && val <= 100 ? `${val}%` : ''),
+        },
       },
       series: (['Q1', 'Q2', 'Q3', 'Q4'] as QuadrantId[]).map((qid, idx) => ({
         name: QUADRANT_META[qid].label,
         type: 'scatter',
-        symbolSize: 11,
+        symbolSize: (val: number[]) => {
+          const focused = Boolean(val?.[8]);
+          const risk = val?.[7] ?? 0;
+          return focused ? 15 : risk >= 45 ? 13 : 10;
+        },
+        label: {
+          show: shouldShowLabel && (quadrantFilter === 'all' || quadrantFilter === qid),
+          position: 'top',
+          distance: 4,
+          formatter: '{b}',
+          fontSize: 10,
+          color: '#334155',
+        },
+        labelLayout: { hideOverlap: true },
         itemStyle: {
           color: QUADRANT_META[qid].color,
-          opacity: quadrantFilter === 'all' || quadrantFilter === qid ? 0.88 : 0.2,
+          opacity: quadrantFilter === 'all' || quadrantFilter === qid ? 0.9 : 0.16,
           borderColor: '#FFFFFF',
           borderWidth: 1.5,
         },
@@ -255,17 +296,62 @@ export function OjTrainingView({
               markLine: {
                 silent: true,
                 symbol: 'none',
-                lineStyle: { type: 'dashed', color: '#94A3B8', width: 1.2 },
+                lineStyle: { type: 'dashed', color: '#94A3B8', width: 1.4 },
                 data: [
-                  { xAxis: 75, label: { formatter: '完课基准 75%', position: 'insideEndTop', color: '#64748B', fontSize: 10 } },
-                  { yAxis: 50, label: { formatter: 'AC 基准 50%', position: 'insideEndTop', color: '#64748B', fontSize: 10 } },
+                  { xAxis: 75, label: { formatter: '完课基准 75%', position: 'insideEndTop', color: '#475569', fontSize: 10, fontWeight: 600 } },
+                  { yAxis: 50, label: { formatter: 'AC 基准 50%', position: 'insideEndTop', color: '#475569', fontSize: 10, fontWeight: 600 } },
+                ],
+              },
+              markArea: {
+                silent: true,
+                data: [
+                  [
+                    {
+                      name: '双高领跑',
+                      xAxis: 75,
+                      yAxis: 50,
+                      itemStyle: { color: 'rgba(15, 157, 106, 0.05)' },
+                      label: { position: 'insideTopRight', color: '#0f9d6a', fontSize: 10.5, fontWeight: 700, opacity: 0.75 },
+                    },
+                    { xAxis: 104, yAxis: 104 },
+                  ],
+                  [
+                    {
+                      name: '高完课低刷题',
+                      xAxis: 75,
+                      yAxis: -4,
+                      itemStyle: { color: 'rgba(217, 119, 6, 0.05)' },
+                      label: { position: 'insideBottomRight', color: '#d97706', fontSize: 10.5, fontWeight: 700, opacity: 0.75 },
+                    },
+                    { xAxis: 104, yAxis: 50 },
+                  ],
+                  [
+                    {
+                      name: '双低预警',
+                      xAxis: -4,
+                      yAxis: -4,
+                      itemStyle: { color: 'rgba(220, 38, 38, 0.05)' },
+                      label: { position: 'insideBottomLeft', color: '#dc2626', fontSize: 10.5, fontWeight: 700, opacity: 0.75 },
+                    },
+                    { xAxis: 75, yAxis: 50 },
+                  ],
+                  [
+                    {
+                      name: '高刷题低完课',
+                      xAxis: -4,
+                      yAxis: 50,
+                      itemStyle: { color: 'rgba(63, 91, 246, 0.05)' },
+                      label: { position: 'insideTopLeft', color: '#3f5bf6', fontSize: 10.5, fontWeight: 700, opacity: 0.75 },
+                    },
+                    { xAxis: 75, yAxis: 104 },
+                  ],
                 ],
               },
             }
           : {}),
       })),
     };
-  }, [classScopedStudents, meta.problemCount, quadrantFilter]);
+  }, [classScopedStudents, meta.problemCount, quadrantFilter, showQuadrantLabels]);
 
   // Chart 2: Problem Bottleneck Bar OR Difficulty Funnel
   const problemVisualOption = useMemo<echarts.EChartsOption>(() => {
@@ -870,28 +956,52 @@ export function OjTrainingView({
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">完课率 × OJ 刷题量四象限关联分析</h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  点击下方象限快速筛出“高完课低刷题”等目标学员，或点击圆点查看个人 360° 画像
+                  点击象限诊断卡快速筛出目标学员，或点击散点查看个人 360° 画像（★重点关注呈金色描边）
                 </p>
               </div>
+              <button
+                type="button"
+                onClick={() => setShowQuadrantLabels((v) => !v)}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
+                  showQuadrantLabels
+                    ? 'bg-blue-50 border-blue-200 text-blue-600'
+                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {showQuadrantLabels ? '隐藏姓名标签' : '显示姓名标签'}
+              </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 mb-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 mb-2">
               {(['Q1', 'Q2', 'Q3', 'Q4'] as QuadrantId[]).map((qid) => {
                 const info = QUADRANT_META[qid];
                 const active = quadrantFilter === qid;
+                const cnt = quadrantCounts[qid];
+                const pct = classScopedStudents.length
+                  ? ((cnt / classScopedStudents.length) * 100).toFixed(0)
+                  : '0';
                 return (
                   <button
                     key={qid}
                     type="button"
+                    title={info.desc}
                     onClick={() => setQuadrantFilter((cur) => (cur === qid ? 'all' : qid))}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`text-left px-2.5 py-1.5 text-xs rounded-lg border transition-colors cursor-pointer ${
                       active
                         ? 'bg-slate-900 text-white border-slate-900'
                         : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                     }`}
                   >
-                    {info.label}
-                    <span className="ml-1 font-mono tabular-nums opacity-80">{quadrantCounts[qid]}</span>
+                    <div className="flex items-center gap-1.5 font-semibold truncate">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: active ? '#fff' : info.color }}
+                      />
+                      <span className="truncate">{info.label}</span>
+                    </div>
+                    <div className={`mt-0.5 font-mono tabular-nums text-[11px] ${active ? 'text-slate-200' : 'text-slate-500'}`}>
+                      {cnt} 人 · {pct}%
+                    </div>
                   </button>
                 );
               })}
@@ -899,7 +1009,7 @@ export function OjTrainingView({
 
             <EChartBox
               option={quadrantOption}
-              height={260}
+              height={315}
               onChartClick={(p) => {
                 const val = p.value as [number, number, string] | undefined;
                 if (val?.[2]) onOpenStudentDrawer(val[2]);

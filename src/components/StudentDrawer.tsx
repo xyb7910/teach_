@@ -1,5 +1,5 @@
-import { useEffect, useMemo } from 'react';
-import { BellPlus, ShieldAlert, Star, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { BellPlus, Plus, ShieldAlert, Star, X } from 'lucide-react';
 import type { ReminderDraft } from './ReminderCenter';
 import type { MakeupScheduleRequest } from './MakeupScheduleModal';
 import { FOLLOW_UP_DEFS, type CourseStatus, type FollowUpStatus } from '../types/dashboard';
@@ -35,6 +35,9 @@ export function StudentDrawer({
   onScheduleReminder,
   onRequestMakeupSchedule,
 }: StudentDrawerProps) {
+  const [newTagInput, setNewTagInput] = useState('');
+  const [showAddTag, setShowAddTag] = useState(false);
+
   useEffect(() => {
     if (!studentId) return;
     const onKey = (e: KeyboardEvent) => {
@@ -72,15 +75,18 @@ export function StudentDrawer({
   const currentOjNote = store.ojNotes[rosterStudent.student_id] || { remark: '', focused: false, updatedAt: '' };
   const qInfo = ojStudent ? QUADRANT_META[ojStudent.quadrant] : null;
   const problems = store.ojAnalytics.problems;
-  const riskInfo = evaluateStudentRisk({
-    courseStatus: targetWeekStatus,
-    completionRate: rosterStudent.completion_rate,
-    hasOjData: problems.length > 0,
-    ojMatched: ojStudent ? ojStudent.match_type !== '无OJ记录' : false,
-    ojAttempt: ojStudent?.attempt ?? 0,
-    ojAcRate: ojStudent?.ac_rate ?? 0,
-    ojCheatCount: ojStudent?.cheat_count ?? 0,
-  });
+  const riskInfo = evaluateStudentRisk(
+    {
+      courseStatus: targetWeekStatus,
+      completionRate: rosterStudent.completion_rate,
+      hasOjData: problems.length > 0,
+      ojMatched: ojStudent ? ojStudent.match_type !== '无OJ记录' : false,
+      ojAttempt: ojStudent?.attempt ?? 0,
+      ojAcRate: ojStudent?.ac_rate ?? 0,
+      ojCheatCount: ojStudent?.cheat_count ?? 0,
+    },
+    store.riskWeights
+  );
   const riskMeta = RISK_META[riskInfo.risk_level];
 
   return (
@@ -240,6 +246,58 @@ export function StudentDrawer({
                     </button>
                   );
                 })}
+                {showAddTag ? (
+                  <form
+                    className="inline-flex items-center gap-1"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const name = newTagInput.trim();
+                      if (name) {
+                        store.addCustomReasonTag(name);
+                        if (!currentReasonTags.includes(name)) {
+                          store.toggleCourseReasonTag(fKey, name);
+                        }
+                        setNewTagInput('');
+                        setShowAddTag(false);
+                      }
+                    }}
+                  >
+                    <input
+                      type="text"
+                      value={newTagInput}
+                      onChange={(e) => setNewTagInput(e.target.value)}
+                      placeholder="新原因标签"
+                      maxLength={14}
+                      autoFocus
+                      className="px-2 py-1 text-xs border border-blue-400 rounded-md focus:outline-none w-24"
+                    />
+                    <button
+                      type="submit"
+                      className="px-2 py-1 text-xs font-medium text-white bg-blue-600 rounded-md cursor-pointer"
+                    >
+                      添加
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAddTag(false);
+                        setNewTagInput('');
+                      }}
+                      className="px-1.5 py-1 text-xs text-slate-500 hover:text-slate-800 cursor-pointer"
+                    >
+                      取消
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowAddTag(true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-600 bg-blue-50 border border-dashed border-blue-300 rounded-md hover:bg-blue-100 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    自定义原因
+                  </button>
+                )}
               </div>
             </div>
 

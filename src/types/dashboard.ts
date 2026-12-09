@@ -156,6 +156,34 @@ export type QuadrantId = 'Q1' | 'Q2' | 'Q3' | 'Q4';
 
 export type RiskLevel = '极高风险' | '高风险' | '中风险' | '低风险';
 
+export interface RiskWeightConfig {
+  absentWeight: number;
+  partialWeight: number;
+  completionRateWeight: number;
+  ojUnmatchedWeight: number;
+  ojZeroAttemptWeight: number;
+  ojAcRateWeight: number;
+  ojCheatWeight: number;
+  ojMaxCap: number;
+  highCriticalThreshold: number;
+  highThreshold: number;
+  mediumThreshold: number;
+}
+
+export const DEFAULT_RISK_WEIGHTS: RiskWeightConfig = {
+  absentWeight: 32,
+  partialWeight: 18,
+  completionRateWeight: 23,
+  ojUnmatchedWeight: 32,
+  ojZeroAttemptWeight: 28,
+  ojAcRateWeight: 26,
+  ojCheatWeight: 12,
+  ojMaxCap: 45,
+  highCriticalThreshold: 70,
+  highThreshold: 45,
+  mediumThreshold: 22,
+};
+
 export interface StudentRiskInfo {
   risk_level: RiskLevel;
   risk_score: number;
@@ -364,6 +392,7 @@ export interface ExamFollowLog {
 
 export interface StudentExamProfile {
   primaryLevel: string; // '' means auto-detect from matched sheets
+  enrolledLevels?: string[]; // extra manually enrolled competition/exam levels
   prepStatus?: ExamPrepStatus;
   targetExamDate: string; // YYYY-MM-DD or ''
   nextFollowUpDate: string; // YYYY-MM-DD or ''
@@ -507,6 +536,8 @@ export interface UnifiedBackupPayload {
   followMeta: Record<string, string>;
   reasonTags: Record<string, string[]>;
   customTags: ReasonTagDef[];
+  hiddenBuiltinTags?: string[];
+  riskWeights?: RiskWeightConfig;
   ojSources: OjTrainingSource[];
   activeOjSourceId: string;
   ojNotes: Record<string, StudentOjNote>;

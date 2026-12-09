@@ -55,15 +55,18 @@ export function SmartBriefBar({
         else if (s.latest_status === '到课未完课') partialPending++;
       }
       const oj = ojMap.get(s.student_id);
-      const risk = evaluateStudentRisk({
-        courseStatus: s.latest_status,
-        completionRate: s.completion_rate,
-        hasOjData: hasOj,
-        ojMatched: oj ? oj.match_type !== '无OJ记录' : false,
-        ojAttempt: oj?.attempt ?? 0,
-        ojAcRate: oj?.ac_rate ?? 0,
-        ojCheatCount: oj?.cheat_count ?? 0,
-      });
+      const risk = evaluateStudentRisk(
+        {
+          courseStatus: s.latest_status,
+          completionRate: s.completion_rate,
+          hasOjData: hasOj,
+          ojMatched: oj ? oj.match_type !== '无OJ记录' : false,
+          ojAttempt: oj?.attempt ?? 0,
+          ojAcRate: oj?.ac_rate ?? 0,
+          ojCheatCount: oj?.cheat_count ?? 0,
+        },
+        store.riskWeights
+      );
       if (risk.risk_level === '极高风险' || risk.risk_level === '高风险') {
         highRiskStudents.push({ id: s.student_id, name: s.student_name, score: risk.risk_score });
       }
@@ -99,6 +102,7 @@ export function SmartBriefBar({
     store.followUps,
     store.ojAnalytics.students,
     store.ojAnalytics.problems.length,
+    store.riskWeights,
     store.examAnalytics.students,
     store.examSheets.length,
   ]);

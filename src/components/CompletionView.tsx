@@ -8,15 +8,19 @@ import {
   FileSpreadsheet,
   ImageDown,
   Kanban,
+  Pencil,
   Plus,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Star,
   Table2,
   X,
 } from 'lucide-react';
 import {
+  BUILTIN_REASON_TAGS,
+  CUSTOM_TAG_PALETTE,
   FOLLOW_UP_DEFS,
   type CourseStatus,
   type FollowUpStatus,
@@ -43,6 +47,7 @@ interface CompletionViewProps {
   onOpenStudentDrawer: (studentId: string, weekKey?: string) => void;
   onOpenDataHub: () => void;
   onRequestMakeupSchedule: (req: MakeupScheduleRequest) => void;
+  onOpenRiskFormula?: () => void;
 }
 
 const STATUS_COLORS: Record<
@@ -85,7 +90,13 @@ const FOLLOW_UP_SELECT_TONES: Record<FollowUpStatus, string> = {
   无需跟进: 'bg-emerald-50/80 border-emerald-200 text-emerald-700 font-medium',
 };
 
-export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRequestMakeupSchedule }: CompletionViewProps) {
+export function CompletionView({
+  store,
+  onOpenStudentDrawer,
+  onOpenDataHub,
+  onRequestMakeupSchedule,
+  onOpenRiskFormula,
+}: CompletionViewProps) {
   const [sourceFilter, setSourceFilter] = useState<string>('all');
   const [selectedWeek, setSelectedWeek] = useState<string>('');
   const [classFilter, setClassFilter] = useState<string>('all');
@@ -99,6 +110,9 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRe
   const [viewMode, setViewMode] = useState<'table' | 'kanban'>('table');
   const [newTagName, setNewTagName] = useState<string>('');
   const [addingTag, setAddingTag] = useState<boolean>(false);
+  const [manageTagsOpen, setManageTagsOpen] = useState<boolean>(false);
+  const [editingTagName, setEditingTagName] = useState<string | null>(null);
+  const [editingTagValue, setEditingTagValue] = useState<string>('');
   const [exportingImg, setExportingImg] = useState<boolean>(false);
   const captureRef = useRef<HTMLDivElement | null>(null);
 
@@ -183,19 +197,22 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRe
     classScopedStudents.forEach((s) => {
       const oj = ojStudentMap.get(s.student_id);
       const focused = Boolean(store.ojNotes[s.student_id]?.focused);
-      const risk = evaluateStudentRisk({
-        courseStatus: s.weekly_status,
-        completionRate: oj ? oj.completion_rate : s.overall_completion_rate,
-        hasOjData,
-        ojMatched: oj ? oj.match_type !== '无OJ记录' : false,
-        ojAttempt: oj?.attempt ?? 0,
-        ojAcRate: oj?.ac_rate ?? 0,
-        ojCheatCount: oj?.cheat_count ?? 0,
-      });
+      const risk = evaluateStudentRisk(
+        {
+          courseStatus: s.weekly_status,
+          completionRate: oj ? oj.completion_rate : s.overall_completion_rate,
+          hasOjData,
+          ojMatched: oj ? oj.match_type !== '无OJ记录' : false,
+          ojAttempt: oj?.attempt ?? 0,
+          ojAcRate: oj?.ac_rate ?? 0,
+          ojCheatCount: oj?.cheat_count ?? 0,
+        },
+        store.riskWeights
+      );
       map.set(s.key, { ...risk, focused });
     });
     return map;
-  }, [classScopedStudents, ojStudentMap, hasOjData, store.ojNotes]);
+  }, [classScopedStudents, ojStudentMap, hasOjData, store.ojNotes, store.riskWeights]);
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -203,7 +220,7 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRe
       const meta = studentRiskMap.get(s.key);
       if (statusFilter !== 'all' && s.weekly_status !== statusFilter) return false;
       if (riskFilter !== 'all' && meta?.risk_level !== riskFilter) return false;
-      if (onlyNeedFollow && s.weekly_status === '已完课') return false;
+      if (onlyNeedFollow && (s.weekly_status === '已完课' || s.follow_up_status === '已补课完成')) return false;
       if (onlyFocused && !meta?.focused) return false;
       if (followFilter === 'marked' && s.follow_up_status === '待跟进') return false;
       if (followFilter !== 'all' && followFilter !== 'marked' && s.follow_up_status !== followFilter) return false;
@@ -215,8 +232,11 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRe
       return true;
     });
 
-    // Priority order: 🌟 starred students ALWAYS first -> risk score descending -> class & ID
+    // Priority order: 未完课待处理置顶 -> 已完课/已补课完成沉底；组内按 🌟重点关注 -> 风险分降序 -> 班级&学号
     return list.slice().sort((a, b) => {
+      const doneA = a.weekly_status === '已完课' || a.follow_up_status === '已补课完成' ? 1 : 0;
+      const doneB = b.weekly_status === '已完课' || b.follow_up_status === '已补课完成' ? 1 : 0;
+      if (doneA !== doneB) return doneA - doneB;
       const ra = studentRiskMap.get(a.key);
       const rb = studentRiskMap.get(b.key);
       const fa = ra?.focused ? 1 : 0;
@@ -242,19 +262,30 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRe
     searchQuery,
   ]);
 
-  // KPI metrics for current week + class filter
+  // KPI metrics for current week + class filter（已补课完成计入有效完课）
   const kpi = useMemo(() => {
     const total = classScopedStudents.length;
-    const done = classScopedStudents.filter((s) => s.weekly_status === '已完课').length;
-    const partial = classScopedStudents.filter((s) => s.weekly_status === '到课未完课').length;
-    const absent = classScopedStudents.filter((s) => s.weekly_status === '未到课').length;
+    const rawDone = classScopedStudents.filter((s) => s.weekly_status === '已完课').length;
+    const makeupDone = classScopedStudents.filter(
+      (s) => s.weekly_status !== '已完课' && s.follow_up_status === '已补课完成'
+    ).length;
+    const done = rawDone + makeupDone;
+    const partial = classScopedStudents.filter(
+      (s) => s.weekly_status === '到课未完课' && s.follow_up_status !== '已补课完成'
+    ).length;
+    const absent = classScopedStudents.filter(
+      (s) => s.weekly_status === '未到课' && s.follow_up_status !== '已补课完成'
+    ).length;
     const needFollow = partial + absent;
     const markedFollow = classScopedStudents.filter(
-      (s) => s.weekly_status !== '已完课' && s.follow_up_status !== '待跟进'
+      (s) =>
+        s.weekly_status !== '已完课' &&
+        s.follow_up_status !== '已补课完成' &&
+        s.follow_up_status !== '待跟进'
     ).length;
     const rate = total > 0 ? (done / total) * 100 : 0;
     const followRate = needFollow > 0 ? (markedFollow / needFollow) * 100 : 100;
-    return { total, done, partial, absent, needFollow, markedFollow, rate, followRate };
+    return { total, rawDone, makeupDone, done, partial, absent, needFollow, markedFollow, rate, followRate };
   }, [classScopedStudents]);
 
   // Chart 1: Three-state completion donut
@@ -326,9 +357,15 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRe
         store.reasonTags,
         store.followMeta
       );
-      const done = list.filter((x) => x.weekly_status === '已完课').length;
-      const part = list.filter((x) => x.weekly_status === '到课未完课').length;
-      const abs = list.filter((x) => x.weekly_status === '未到课').length;
+      const done = list.filter(
+        (x) => x.weekly_status === '已完课' || x.follow_up_status === '已补课完成'
+      ).length;
+      const part = list.filter(
+        (x) => x.weekly_status === '到课未完课' && x.follow_up_status !== '已补课完成'
+      ).length;
+      const abs = list.filter(
+        (x) => x.weekly_status === '未到课' && x.follow_up_status !== '已补课完成'
+      ).length;
       const rate = list.length ? +((done / list.length) * 100).toFixed(1) : 0;
       return { wk, label: weekRange(wk).short, done, part, abs, rate };
     });
@@ -425,9 +462,15 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRe
     const classStats = classes.map((cls) => {
       const list = allWeekStudents.filter((s) => s.class_id === cls);
       const n = list.length || 1;
-      const done = list.filter((s) => s.weekly_status === '已完课').length;
-      const part = list.filter((s) => s.weekly_status === '到课未完课').length;
-      const abs = list.filter((s) => s.weekly_status === '未到课').length;
+      const done = list.filter(
+        (s) => s.weekly_status === '已完课' || s.follow_up_status === '已补课完成'
+      ).length;
+      const part = list.filter(
+        (s) => s.weekly_status === '到课未完课' && s.follow_up_status !== '已补课完成'
+      ).length;
+      const abs = list.filter(
+        (s) => s.weekly_status === '未到课' && s.follow_up_status !== '已补课完成'
+      ).length;
       return {
         cls,
         total: list.length,
@@ -583,6 +626,16 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRe
         </div>
 
         <div data-export-ignore="true" className="no-print flex flex-wrap items-center gap-2">
+          {onOpenRiskFormula && (
+            <button
+              type="button"
+              onClick={onOpenRiskFormula}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              风险公式权重
+            </button>
+          )}
           <button
             type="button"
             onClick={handleExportImage}
@@ -639,6 +692,9 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRe
           </div>
           <div className="mt-1 text-xs text-slate-500 tabular-nums">
             占比 {kpi.total ? ((kpi.done / kpi.total) * 100).toFixed(1) : '0.0'}%
+            {kpi.makeupDone > 0 && (
+              <span className="ml-1 text-emerald-700 font-semibold">（含已补课 {kpi.makeupDone}）</span>
+            )}
           </div>
         </button>
 
@@ -874,7 +930,133 @@ export function CompletionView({ store, onOpenStudentDrawer, onOpenDataHub, onRe
               自定义原因
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setManageTagsOpen((v) => !v)}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border cursor-pointer ${
+              manageTagsOpen
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+            }`}
+          >
+            <Pencil className="w-3 h-3" />
+            管理原因标签
+          </button>
         </div>
+
+        {manageTagsOpen && (
+          <div className="mt-2 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-700">
+                自定义未到课大原因标签（点击内置标签可隐藏/恢复，自定义标签可重命名与调色）
+              </span>
+              {store.hiddenBuiltinTags.length > 0 && (
+                <button
+                  type="button"
+                  onClick={store.resetReasonTags}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  恢复全部默认标签
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {BUILTIN_REASON_TAGS.map((t) => {
+                const hidden = store.hiddenBuiltinTags.includes(t.name);
+                return (
+                  <button
+                    key={t.name}
+                    type="button"
+                    onClick={() => store.toggleBuiltinTagVisible(t.name)}
+                    className={`px-2.5 py-1 text-xs rounded-md border transition-colors cursor-pointer ${
+                      hidden
+                        ? 'bg-slate-100 text-slate-400 border-dashed border-slate-300 line-through'
+                        : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'
+                    }`}
+                    title={hidden ? '点击恢复该默认标签' : '点击隐藏该默认标签'}
+                  >
+                    {t.name} {hidden ? '（已隐藏）' : ''}
+                  </button>
+                );
+              })}
+
+              {store.customTags.map((t) =>
+                editingTagName === t.name ? (
+                  <form
+                    key={t.name}
+                    className="inline-flex items-center gap-1 bg-white px-1.5 py-0.5 rounded-md border border-blue-400"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      store.renameReasonTag(t.name, editingTagValue);
+                      setEditingTagName(null);
+                    }}
+                  >
+                    <input
+                      type="text"
+                      value={editingTagValue}
+                      onChange={(e) => setEditingTagValue(e.target.value)}
+                      maxLength={14}
+                      autoFocus
+                      className="text-xs w-24 focus:outline-none"
+                    />
+                    <button type="submit" className="text-xs font-bold text-blue-600 cursor-pointer">
+                      保存
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingTagName(null)}
+                      className="text-xs text-slate-400 cursor-pointer"
+                    >
+                      取消
+                    </button>
+                  </form>
+                ) : (
+                  <div
+                    key={t.name}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-md border"
+                    style={{ background: t.soft, borderColor: t.color, color: t.color }}
+                  >
+                    <span>{t.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingTagName(t.name);
+                        setEditingTagValue(t.name);
+                      }}
+                      title="重命名"
+                      className="opacity-70 hover:opacity-100 cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextColorIdx =
+                          (CUSTOM_TAG_PALETTE.findIndex((p) => p.color === t.color) + 1) %
+                          CUSTOM_TAG_PALETTE.length;
+                        store.renameReasonTag(t.name, t.name, nextColorIdx);
+                      }}
+                      title="切换颜色"
+                      className="w-2.5 h-2.5 rounded-full border border-current cursor-pointer"
+                      style={{ background: t.color }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => store.removeCustomReasonTag(t.name)}
+                      title="删除标签"
+                      className="opacity-70 hover:opacity-100 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                )
+              )}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Filter Toolbar & View Switcher */}

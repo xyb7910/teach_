@@ -27,7 +27,7 @@ import {
 import type { DashboardStore } from '../hooks/useDashboardStore';
 import { escapeHtml, RISK_META } from '../utils/analytics';
 import { exportExamXlsx } from '../utils/examAnalytics';
-import { exportAllDataXlsx } from '../utils/parsers';
+import { downloadExamTemplateXlsx, exportAllDataXlsx } from '../utils/parsers';
 import { exportElementAsPng } from '../utils/exportImage';
 import { EChartBox } from './EChartBox';
 
@@ -521,6 +521,30 @@ export function ExamTrainingView({
           >
             <FolderPlus className="w-3.5 h-3.5" />
             上传 / 管理等级题单
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              downloadExamTemplateXlsx('summary', store.anchoredRoster);
+              store.showToast('已下载比赛考级汇总导入模板（含多比赛示例）');
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            汇总模板
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              downloadExamTemplateXlsx('detailed', store.anchoredRoster);
+              store.showToast('已下载比赛考级逐题明细模板');
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            逐题模板
           </button>
 
           <button
@@ -1146,6 +1170,25 @@ export function ExamTrainingView({
                               </option>
                             ))}
                           </select>
+                          {s.levelProgresses.length > 1 && (
+                            <div className="mt-1 flex flex-wrap gap-1 max-w-[170px]">
+                              {s.levelProgresses.map((lp) => (
+                                <button
+                                  key={lp.levelName}
+                                  type="button"
+                                  onClick={() => onOpenExamStudentDrawer(s.student_id)}
+                                  className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border cursor-pointer ${
+                                    lp.isAttained
+                                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                      : 'bg-blue-50 border-blue-200 text-blue-700'
+                                  }`}
+                                  title={`${lp.levelName}：AC ${lp.solved}/${lp.totalProblems}`}
+                                >
+                                  {lp.levelName} {(lp.acRate * 100).toFixed(0)}%
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </td>
 
                         <td className="py-2.5 px-2.5">
@@ -1205,6 +1248,25 @@ export function ExamTrainingView({
                               </option>
                             ))}
                           </select>
+                          {s.levelProgresses.length > 1 && (
+                            <div className="mt-1 flex flex-wrap gap-1 max-w-[170px]">
+                              {s.levelProgresses.map((lp) => (
+                                <button
+                                  key={lp.levelName}
+                                  type="button"
+                                  onClick={() => onOpenExamStudentDrawer(s.student_id)}
+                                  className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border cursor-pointer ${
+                                    lp.isAttained
+                                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                      : 'bg-blue-50 border-blue-200 text-blue-700'
+                                  }`}
+                                  title={`${lp.levelName}：AC ${lp.solved}/${lp.totalProblems}`}
+                                >
+                                  {lp.levelName} {(lp.acRate * 100).toFixed(0)}%
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </td>
 
                         <td className="py-2.5 px-2.5 whitespace-nowrap">

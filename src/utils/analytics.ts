@@ -1,19 +1,21 @@
-import type {
-  AnchoredRosterStudent,
-  CompletionRecord,
-  CourseStatus,
-  CourseStudentWeekSummary,
-  FollowUpStatus,
-  OjClassStats,
-  OjDeltaEvent,
-  OjMatchedStudent,
-  OjOutOfRosterAccount,
-  OjProblemStats,
-  OjTrainingSource,
-  QuadrantId,
-  RiskLevel,
-  StudentOjNote,
-  StudentRiskInfo,
+import {
+  DEFAULT_RISK_WEIGHTS,
+  type AnchoredRosterStudent,
+  type CompletionRecord,
+  type CourseStatus,
+  type CourseStudentWeekSummary,
+  type FollowUpStatus,
+  type OjClassStats,
+  type OjDeltaEvent,
+  type OjMatchedStudent,
+  type OjOutOfRosterAccount,
+  type OjProblemStats,
+  type OjTrainingSource,
+  type QuadrantId,
+  type RiskLevel,
+  type RiskWeightConfig,
+  type StudentOjNote,
+  type StudentRiskInfo,
 } from '../types/dashboard';
 import { isoDate, normalizeStudentId } from './parsers';
 
@@ -325,20 +327,23 @@ export interface RiskEvalInput {
  * Evaluates a student's composite academic risk (0-100) from both
  * Course Completion (up to 55 pts) and OJ Training (up to 45 pts).
  */
-export function evaluateStudentRisk(input: RiskEvalInput): StudentRiskInfo {
+export function evaluateStudentRisk(
+  input: RiskEvalInput,
+  weights: RiskWeightConfig = DEFAULT_RISK_WEIGHTS
+): StudentRiskInfo {
   const reasons: string[] = [];
   let courseScore = 0;
 
   if (input.courseStatus === '未到课') {
-    courseScore += 32;
+    courseScore += weights.absentWeight;
     reasons.push('课程未到课');
   } else if (input.courseStatus === '到课未完课') {
-    courseScore += 18;
+    courseScore += weights.partialWeight;
     reasons.push('到课未完课');
   }
 
   const compRate = Math.max(0, Math.min(1, input.completionRate));
-  courseScore += Math.round((1 - compRate) * 23);
+  courseScore += Math.round((1 - compRate) * weights.completionRateWeight);
   if (compRate < 0.75) {
     reasons.push(`总体完课率 ${(compRate * 100).toFixed(0)}%`);
   }
@@ -347,32 +352,33 @@ export function evaluateStudentRisk(input: RiskEvalInput): StudentRiskInfo {
   if (input.hasOjData) {
     let ojScore = 0;
     if (!input.ojMatched) {
-      ojScore += 32;
+      ojScore += weights.ojUnmatchedWeight;
       reasons.push('无 OJ 训练记录');
     } else if ((input.ojAttempt ?? 0) === 0) {
-      ojScore += 28;
+      ojScore += weights.ojZeroAttemptWeight;
       reasons.push('OJ 零提交');
     } else {
       const acRate = Math.max(0, Math.min(1, input.ojAcRate ?? 0));
-      ojScore += Math.round((1 - acRate) * 26);
+      ojScore += Math.round((1 - acRate) * weights.ojAcRateWeight);
       if (acRate < 0.5) {
         reasons.push(`OJ AC率 ${(acRate * 100).toFixed(0)}%`);
       }
     }
     const cheats = input.ojCheatCount ?? 0;
     if (cheats > 0) {
-      ojScore += Math.min(18, cheats * 12);
+      ojScore += Math.min(Math.round(weights.ojCheatWeight * 1.5), cheats * weights.ojCheatWeight);
       reasons.push(`AI 作弊标记 ${cheats} 处`);
     }
-    totalScore = Math.min(100, courseScore + Math.min(45, ojScore));
+    totalScore = Math.min(100, courseScore + Math.min(weights.ojMaxCap, ojScore));
   } else {
-    totalScore = Math.min(100, Math.round((courseScore / 55) * 100));
+    const courseCap = Math.max(1, weights.absentWeight + weights.completionRateWeight);
+    totalScore = Math.min(100, Math.round((courseScore / courseCap) * 100));
   }
 
   let risk_level: RiskLevel = '低风险';
-  if (totalScore >= 70) risk_level = '极高风险';
-  else if (totalScore >= 45) risk_level = '高风险';
-  else if (totalScore >= 22) risk_level = '中风险';
+  if (totalScore >= weights.highCriticalThreshold) risk_level = '极高风险';
+  else if (totalScore >= weights.highThreshold) risk_level = '高风险';
+  else if (totalScore >= weights.mediumThreshold) risk_level = '中风险';
 
   if (!reasons.length) {
     reasons.push(input.hasOjData ? '完课与 OJ 训练均正常' : '完课情况正常');
@@ -413,7 +419,8 @@ export function computeOjAnalytics(
   source: OjTrainingSource | null,
   ojNotes: Record<string, StudentOjNote>,
   compThreshold = 0.75,
-  acThreshold = 0.5
+  acThreshold = 0.5,
+  weights: RiskWeightConfig = DEFAULT_RISK_WEIGHTS
 ): OjAnalyticsResult {
   const problemsDef = source?.problems || [];
   const rawRecords = source?.records || [];
@@ -452,12 +459,15 @@ export function computeOjAnalytics(
     const note = ojNotes[rs.student_id];
 
     if (!matchedRows.length) {
-      const risk = evaluateStudentRisk({
-        courseStatus: rs.latest_status,
-        completionRate: rs.completion_rate,
-        hasOjData,
-        ojMatched: false,
-      });
+      const risk = evaluateStudentRisk(
+        {
+          courseStatus: rs.latest_status,
+          completionRate: rs.completion_rate,
+          hasOjData,
+          ojMatched: false,
+        },
+        weights
+      );
       return {
         student_id: rs.student_id,
         student_name: rs.student_name,
@@ -526,15 +536,18 @@ export function computeOjAnalytics(
     const cheat_count = mergedCheats.filter(Boolean).length;
     const ac_rate = pCount > 0 ? solved / pCount : 0;
 
-    const risk = evaluateStudentRisk({
-      courseStatus: rs.latest_status,
-      completionRate: rs.completion_rate,
-      hasOjData,
-      ojMatched: true,
-      ojAttempt: attempt,
-      ojAcRate: ac_rate,
-      ojCheatCount: cheat_count,
-    });
+    const risk = evaluateStudentRisk(
+      {
+        courseStatus: rs.latest_status,
+        completionRate: rs.completion_rate,
+        hasOjData,
+        ojMatched: true,
+        ojAttempt: attempt,
+        ojAcRate: ac_rate,
+        ojCheatCount: cheat_count,
+      },
+      weights
+    );
 
     return {
       student_id: rs.student_id,

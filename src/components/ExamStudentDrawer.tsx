@@ -243,6 +243,38 @@ export function ExamStudentDrawer({
               <span className="text-[11px] text-slate-400">修改后自动保存至本地</span>
             </div>
 
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-slate-700">关联多个比赛 / 考级（支持同一学员多线备考）</span>
+                <span className="text-[11px] text-slate-400">已关联 {student.allMatchedLevels.length} 项</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {store.allExamLevels.map((lv) => {
+                  const profile = store.examProfiles[student.student_id];
+                  const manualEnrolled = (profile?.enrolledLevels || []).includes(lv.name);
+                  const matched = student.allMatchedLevels.includes(lv.name);
+                  const active = manualEnrolled || matched;
+                  return (
+                    <button
+                      key={lv.name}
+                      type="button"
+                      onClick={() => {
+                        store.toggleStudentEnrolledLevel(student.student_id, lv.name);
+                        if (!active) setSelectedLevelTab(lv.name);
+                      }}
+                      className={`px-2 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300'
+                      }`}
+                    >
+                      {lv.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">

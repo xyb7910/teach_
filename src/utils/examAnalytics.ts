@@ -335,8 +335,13 @@ export function computeExamAnalytics(
       );
       if (hasAny) candidateLevels.add(lvName);
     });
-    if (profile.primaryLevel && sheetsByLevel.has(profile.primaryLevel)) {
+    if (profile.primaryLevel) {
       candidateLevels.add(profile.primaryLevel);
+    }
+    if (Array.isArray(profile.enrolledLevels)) {
+      profile.enrolledLevels.forEach((lv) => {
+        if (lv) candidateLevels.add(lv);
+      });
     }
 
     candidateLevels.forEach((lvName) => {

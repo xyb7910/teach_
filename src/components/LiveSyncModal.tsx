@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Code2, ExternalLink, FileSpreadsheet, Radio, RefreshCw, ShieldCheck, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Code2, ExternalLink, FileSpreadsheet, Radio, RefreshCw, ShieldCheck, Sparkles, Wand2, X } from 'lucide-react';
 import { DEFAULT_HTOJ_TID, DEFAULT_HTOJ_URL } from '../types/dashboard';
 import type { DashboardStore } from '../hooks/useDashboardStore';
 import { parseOjExcelFile, parseOjPastedJson } from '../utils/parsers';
@@ -22,12 +22,86 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
 
   const [jsonName, setJsonName] = useState(`核桃OJ 题单 #${DEFAULT_HTOJ_TID}`);
   const [jsonText, setJsonText] = useState('');
+  const [smartPaste, setSmartPaste] = useState('');
+  const [detectedSources, setDetectedSources] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!open) return;
+    const detected = store.detectBrowserHtojConfig();
+    setDetectedSources(detected.sourcesFound);
+    if (detected.trainingUrl && !trainingUrl) setTrainingUrl(detected.trainingUrl);
+    if (detected.cookie && !cookie) setCookie(detected.cookie);
+    if (detected.token && !token) setToken(detected.token);
+  }, [open]);
 
   if (!open) return null;
 
   const extractTid = (val: string) => {
     const m = val.match(/tid=(\d{4,24})/) || val.match(/^(\d{4,24})$/);
     return m ? m[1] : DEFAULT_HTOJ_TID;
+  };
+
+  const handleAutoDetectAndSync = async () => {
+    setFeedback(null);
+    const detected = store.detectBrowserHtojConfig();
+    setDetectedSources(detected.sourcesFound);
+    const nextUrl = detected.trainingUrl || trainingUrl.trim() || DEFAULT_HTOJ_URL;
+    const tid = extractTid(nextUrl);
+    const nextCookie = detected.cookie || cookie.trim();
+    const nextToken = detected.token || token.trim();
+
+    setTrainingUrl(nextUrl);
+    setCookie(nextCookie);
+    setToken(nextToken);
+    setRememberCreds(true);
+
+    const nextCfg = {
+      trainingUrl: nextUrl,
+      tid,
+      customApiUrl: customApiUrl.trim(),
+      cookie: nextCookie,
+      token: nextToken,
+      rememberCredentials: true,
+      pollIntervalSec: pollInterval,
+    };
+    store.setLiveSyncConfig(nextCfg);
+    const res = await store.syncHtojNow(nextCfg);
+    setFeedback({ type: res.ok ? 'ok' : 'err', text: res.message });
+    if (res.ok) {
+      setTimeout(onClose, 700);
+    }
+  };
+
+  const handleSmartPasteParse = (raw: string) => {
+    setSmartPaste(raw);
+    if (!raw.trim()) return;
+    const mTid = raw.match(/tid[=:"'\s]+(\d{4,24})/i);
+    const mUrl = raw.match(/https?:\/\/[^\s"'`]*htoj[^\s"'`]+/i);
+    const mCookie =
+      raw.match(/(?:-H\s+['"]cookie:\s*|['"]cookie['"]\s*:\s*['"]|cookie:\s*)([^'"\n\r]+)/i) ||
+      raw.match(/((?:session|token|JSESSIONID|htoj_[^=;\s]+)=[^'"\n\r]+)/i);
+    const mAuth = raw.match(/(?:authorization['":\s]+(?:Bearer\s+)?|Bearer\s+)([A-Za-z0-9\-_.]{12,})/i);
+
+    let hits = 0;
+    if (mUrl) {
+      setTrainingUrl(mUrl[0]);
+      hits++;
+    } else if (mTid) {
+      setTrainingUrl(`https://htoj.com.cn/cpp/admin/training/status?tid=${mTid[1]}`);
+      hits++;
+    }
+    if (mCookie?.[1]) {
+      setCookie(mCookie[1].trim());
+      hits++;
+    }
+    if (mAuth?.[1]) {
+      setToken(mAuth[1].trim());
+      hits++;
+    }
+    if (hits > 0) {
+      setRememberCreds(true);
+      setFeedback({ type: 'ok', text: `已从粘贴内容智能识别 ${hits} 项 HTOJ 配置，可直接点击拉取` });
+    }
   };
 
   const handleSaveAndSync = async () => {
@@ -164,6 +238,45 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
         <div className="px-6 py-4 overflow-y-auto space-y-4 text-xs">
           {tab === 'live' && (
             <>
+              {/* Auto-detect browser HTOJ config & direct pull */}
+              <div className="p-3 rounded-xl bg-blue-50/80 border border-blue-200 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                    自动读取当前浏览器 HTOJ 配置并直接拉取
+                  </div>
+                  <div className="text-[11px] text-slate-600">
+                    {detectedSources.length > 0
+                      ? `已检测到：${detectedSources.join('、')}`
+                      : '将自动扫描浏览器本地存储、Cookie 与当前题单配置后直接发起拉取'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={store.syncStatus.syncing}
+                  onClick={handleAutoDetectAndSync}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${store.syncStatus.syncing ? 'animate-spin' : ''}`} />
+                  自动读取并直接拉取
+                </button>
+              </div>
+
+              {/* Smart Paste cURL / fetch / headers */}
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                <label className="font-semibold text-slate-700 flex items-center gap-1.5">
+                  <Wand2 className="w-3.5 h-3.5 text-blue-600" />
+                  智能识别粘贴（支持在核桃OJ 按 F12 复制 cURL / fetch / 请求头，自动提取 tid、Cookie 与 Token）
+                </label>
+                <input
+                  type="text"
+                  value={smartPaste}
+                  onChange={(e) => handleSmartPasteParse(e.target.value)}
+                  placeholder="直接粘贴 Copy as cURL / fetch 内容或包含 Cookie / Authorization 的文本…"
+                  className="w-full h-8 px-2.5 font-mono text-[11px] bg-white border border-slate-200 rounded-lg focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="font-semibold text-slate-700">核桃OJ 题单链接或 tid</label>

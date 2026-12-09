@@ -22,6 +22,7 @@ import { ReminderCenter, type ReminderDraft } from './components/ReminderCenter'
 import { ReminderAlerts } from './components/ReminderAlerts';
 import { CommandPalette } from './components/CommandPalette';
 import { MakeupScheduleModal, type MakeupScheduleRequest } from './components/MakeupScheduleModal';
+import { RiskFormulaModal } from './components/RiskFormulaModal';
 import { followKey, resolveFollowUpStatus } from './utils/analytics';
 import { dayLabel, fmtClock } from './utils/reminderParse';
 
@@ -48,6 +49,7 @@ export default function App() {
   const [reminderOpen, setReminderOpen] = useState(false);
   const [reminderDraft, setReminderDraft] = useState<ReminderDraft | null>(null);
   const [makeupRequest, setMakeupRequest] = useState<MakeupScheduleRequest | null>(null);
+  const [riskFormulaOpen, setRiskFormulaOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
 
   const [examUploadState, setExamUploadState] = useState<{
@@ -201,6 +203,7 @@ export default function App() {
             onOpenStudentDrawer={openStudentDrawer}
             onOpenDataHub={() => setDataHubOpen(true)}
             onRequestMakeupSchedule={setMakeupRequest}
+            onOpenRiskFormula={() => setRiskFormulaOpen(true)}
           />
         ) : activePage === 'oj' ? (
           <OjTrainingView
@@ -315,6 +318,12 @@ export default function App() {
         onOpenDataHub={() => setDataHubOpen(true)}
         onOpenLiveSync={() => setLiveSyncOpen(true)}
         onOpenVercelGuide={() => setVercelGuideOpen(true)}
+      />
+
+      <RiskFormulaModal
+        open={riskFormulaOpen}
+        onClose={() => setRiskFormulaOpen(false)}
+        store={store}
       />
 
       <MakeupScheduleModal
