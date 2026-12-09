@@ -86,7 +86,7 @@ function toBoolCheat(v: unknown): boolean {
   return s === '是' || s === 'true' || s === 'yes' || s === '1' || s.includes('作弊');
 }
 
-function normalizeHtojJson(
+export function normalizeHtojJson(
   raw: unknown,
   tid: string,
   sourceUrl: string
