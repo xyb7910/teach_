@@ -9,6 +9,7 @@ import {
   Database,
   MoreHorizontal,
   Search,
+  Sparkles,
   Trophy,
 } from 'lucide-react';
 import type { ReminderStore } from '../hooks/useReminders';
@@ -29,6 +30,9 @@ interface TopNavProps {
   onOpenVercelGuide: () => void;
   onOpenReminders: () => void;
   onOpenPalette: () => void;
+  onOpenAiFeedback: () => void;
+  extensionsEnabled: boolean;
+  onToggleExtensions: () => void;
   reminders: ReminderStore;
   badges?: Partial<Record<ActivePage, number>>;
 }
@@ -49,6 +53,9 @@ export function TopNav({
   onOpenVercelGuide,
   onOpenReminders,
   onOpenPalette,
+  onOpenAiFeedback,
+  extensionsEnabled,
+  onToggleExtensions,
   reminders,
   badges = {},
 }: TopNavProps) {
@@ -186,6 +193,18 @@ export function TopNav({
             )}
           </button>
 
+          {extensionsEnabled && (
+            <button
+              type="button"
+              onClick={onOpenAiFeedback}
+              title="AI 多时期学习反馈 & API Key 配置"
+              className="inline-flex items-center gap-1.5 h-[34px] px-2.5 lg:px-3 text-[12px] font-bold text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-[10px] whitespace-nowrap cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">AI 反馈</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onOpenDataHub}
@@ -229,6 +248,26 @@ export function TopNav({
                   >
                     <Bell className="w-3.5 h-3.5 text-slate-500" />
                     提醒中心与通知设置
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      onToggleExtensions();
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-3 py-2 text-[12px] text-slate-700 rounded-lg hover:bg-slate-100 cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+                      扩展功能（档案/AI）
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 text-[10px] font-bold rounded ${
+                        extensionsEnabled ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-600'
+                      }`}
+                    >
+                      {extensionsEnabled ? '已开' : '关闭'}
+                    </span>
                   </button>
                   <div className="mt-1 pt-1.5 border-t border-slate-100 px-3 pb-1 text-[10.5px] leading-relaxed text-slate-400">
                     快捷键：<b className="text-slate-600">1/2/3</b> 切换页面 · <b className="text-slate-600">R</b> 提醒 ·{' '}

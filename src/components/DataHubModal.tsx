@@ -9,10 +9,12 @@ import {
 } from 'lucide-react';
 import type { DashboardStore } from '../hooks/useDashboardStore';
 import {
+  downloadStudentProfileTemplateXlsx,
   exportAllDataXlsx,
   exportUnifiedBackupJson,
   parseCompletionFile,
   parseOjExcelFile,
+  parseStudentProfilesExcel,
 } from '../utils/parsers';
 
 interface DataHubModalProps {
@@ -116,6 +118,28 @@ export function DataHubModal({ open, store, onClose, onOpenExamUpload }: DataHub
       examAnalytics: store.examAnalytics,
     });
     store.showToast('全量教学数据 Excel（含完课、OJ 与比赛考级）已导出');
+  };
+
+  const handleStudentProfilesUpload = async (files: FileList | null) => {
+    if (!files?.length) return;
+    setStatusMsg(null);
+    try {
+      let total = 0;
+      for (const file of Array.from(files)) {
+        const items = await parseStudentProfilesExcel(file);
+        store.importStudentProfilesBatch(items);
+        total += items.length;
+      }
+      setStatusMsg({
+        type: 'ok',
+        text: `成功导入/更新 ${total} 名学员的个人档案（学校年级、省份、成绩、考级与信奥赛获奖）`,
+      });
+    } catch (err) {
+      setStatusMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : '学生个人信息导入失败',
+      });
+    }
   };
 
   return (
@@ -327,6 +351,55 @@ export function DataHubModal({ open, store, onClose, onOpenExamUpload }: DataHub
               </div>
             )}
           </section>
+
+          {store.extensionsEnabled && (
+            <>
+              <hr className="border-slate-200" />
+
+              {/* 4. Student Personal Profiles */}
+              <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  4. 学生个人信息档案（已录入 {Object.keys(store.studentProfiles).length} 人）
+                </h3>
+                <p className="text-slate-500 mt-0.5">
+                  包含学校年级、省份、在校成绩、之前考级情况与信奥赛获奖情况（AI 学习反馈将自动引用）
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  downloadStudentProfileTemplateXlsx(store.anchoredRoster);
+                  store.showToast('已下载学生个人信息导入模板');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                下载信息模板
+              </button>
+            </div>
+
+            <label className="flex items-center justify-center gap-3 border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-xl py-4 px-4 cursor-pointer bg-slate-50 hover:bg-blue-50/40 transition-colors">
+              <Upload className="w-5 h-5 text-blue-600" />
+              <div>
+                <div className="font-semibold text-slate-800">点击上传学生个人信息 Excel / CSV</div>
+                <div className="text-slate-500 mt-0.5">按「学生ID」自动匹配并合并到学员 360° 档案</div>
+              </div>
+              <input
+                type="file"
+                multiple
+                accept=".xlsx,.xls,.csv"
+                className="hidden"
+                onChange={(e) => {
+                  handleStudentProfilesUpload(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+          </section>
+            </>
+          )}
 
           {statusMsg && (
             <div

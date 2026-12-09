@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BellPlus, Plus, ShieldAlert, Star, X } from 'lucide-react';
+import { BellPlus, Copy, FileText, KeyRound, Loader2, Plus, ShieldAlert, Sparkles, Star, UserRound, X } from 'lucide-react';
 import type { ReminderDraft } from './ReminderCenter';
 import type { MakeupScheduleRequest } from './MakeupScheduleModal';
-import { FOLLOW_UP_DEFS, type CourseStatus, type FollowUpStatus } from '../types/dashboard';
+import { FEEDBACK_PERIODS, FOLLOW_UP_DEFS, type CourseStatus, type FeedbackPeriodId, type FollowUpStatus } from '../types/dashboard';
 import type { DashboardStore } from '../hooks/useDashboardStore';
+import { feedbackKey, generateStudentFeedback } from '../utils/aiFeedback';
+import { exportStudentFeedbacksMarkdown } from '../utils/parsers';
 import {
   evaluateStudentRisk,
   followKey,
@@ -23,6 +25,7 @@ interface StudentDrawerProps {
   onJumpProblem: (problemIdx: number) => void;
   onScheduleReminder?: (draft: ReminderDraft) => void;
   onRequestMakeupSchedule?: (req: MakeupScheduleRequest) => void;
+  onOpenAiModal?: () => void;
 }
 
 export function StudentDrawer({
@@ -34,9 +37,14 @@ export function StudentDrawer({
   onJumpProblem,
   onScheduleReminder,
   onRequestMakeupSchedule,
+  onOpenAiModal,
 }: StudentDrawerProps) {
   const [newTagInput, setNewTagInput] = useState('');
   const [showAddTag, setShowAddTag] = useState(false);
+  const [fbPeriod, setFbPeriod] = useState<FeedbackPeriodId>('regular');
+  const [fbLoading, setFbLoading] = useState(false);
+  const [fbError, setFbError] = useState('');
+  const [fbRefine, setFbRefine] = useState('');
 
   useEffect(() => {
     if (!studentId) return;
@@ -426,6 +434,259 @@ export function StudentDrawer({
               </>
             )}
           </section>
+
+          {store.extensionsEnabled && (
+            <>
+              <hr className="border-slate-200" />
+
+              {/* Personal Profile Section */}
+              <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                <UserRound className="w-4 h-4 text-blue-600" />
+                学生个人背景档案（自动保存）
+              </h3>
+              <span className="text-[11px] text-slate-400">支持在数据管理中批量 Excel 导入</span>
+            </div>
+
+            {(() => {
+              const prof = store.studentProfiles[rosterStudent.student_id] || {
+                studentId: rosterStudent.student_id,
+                updatedAt: '',
+              };
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">学校与年级</label>
+                    <input
+                      type="text"
+                      value={prof.schoolGrade || ''}
+                      onChange={(e) => store.upsertStudentProfile(rosterStudent.student_id, { schoolGrade: e.target.value })}
+                      placeholder="如：人大附中 · 初二"
+                      className="w-full h-8 px-2.5 bg-slate-50 focus:bg-white border border-slate-200 focus:border-blue-500 rounded-lg focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">省份</label>
+                    <input
+                      type="text"
+                      value={prof.province || ''}
+                      onChange={(e) => store.upsertStudentProfile(rosterStudent.student_id, { province: e.target.value })}
+                      placeholder="如：北京 / 浙江"
+                      className="w-full h-8 px-2.5 bg-slate-50 focus:bg-white border border-slate-200 focus:border-blue-500 rounded-lg focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">在校 / 平时成绩</label>
+                    <input
+                      type="text"
+                      value={prof.academicScore || ''}
+                      onChange={(e) => store.upsertStudentProfile(rosterStudent.student_id, { academicScore: e.target.value })}
+                      placeholder="如：数学95 / 年级前10%"
+                      className="w-full h-8 px-2.5 bg-slate-50 focus:bg-white border border-slate-200 focus:border-blue-500 rounded-lg focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">之前考级情况</label>
+                    <input
+                      type="text"
+                      value={prof.pastExamHistory || ''}
+                      onChange={(e) => store.upsertStudentProfile(rosterStudent.student_id, { pastExamHistory: e.target.value })}
+                      placeholder="如：GESP 3级 88分通过"
+                      className="w-full h-8 px-2.5 bg-slate-50 focus:bg-white border border-slate-200 focus:border-blue-500 rounded-lg focus:outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">信奥赛获奖情况</label>
+                    <input
+                      type="text"
+                      value={prof.noiAwards || ''}
+                      onChange={(e) => store.upsertStudentProfile(rosterStudent.student_id, { noiAwards: e.target.value })}
+                      placeholder="如：CSP-J 一等奖 / 蓝桥杯省一"
+                      className="w-full h-8 px-2.5 bg-slate-50 focus:bg-white border border-slate-200 focus:border-blue-500 rounded-lg focus:outline-none"
+                    />
+                  </div>
+                </div>
+              );
+            })()}
+          </section>
+
+          <hr className="border-slate-200" />
+
+          {/* AI Multi-period Feedback Section */}
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-blue-600" />
+                AI 多时期学习反馈建议
+              </h3>
+              {onOpenAiModal && (
+                <button
+                  type="button"
+                  onClick={onOpenAiModal}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md cursor-pointer"
+                >
+                  <KeyRound className="w-3 h-3" />
+                  {store.aiConfig.apiKey ? '已配置 API Key' : '上传/配置 API Key'}
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {FEEDBACK_PERIODS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => {
+                    setFbPeriod(p.id);
+                    setFbError('');
+                  }}
+                  className={`px-2.5 py-1 text-xs font-semibold rounded-lg border cursor-pointer ${
+                    fbPeriod === p.id
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+
+            {(() => {
+              const curFb = store.studentFeedbacks[feedbackKey(rosterStudent.student_id, fbPeriod)];
+              const examStudent =
+                store.examAnalytics.students.find((s) => s.student_id === rosterStudent.student_id) || null;
+              const runGen = async (refine?: string) => {
+                setFbLoading(true);
+                setFbError('');
+                try {
+                  const res = await generateStudentFeedback({
+                    student: rosterStudent,
+                    ojStudent,
+                    examStudent,
+                    personalProfile: store.studentProfiles[rosterStudent.student_id] || null,
+                    courseRemark: currentCourseRemark,
+                    reasonTags: currentReasonTags,
+                    period: fbPeriod,
+                    config: store.aiConfig,
+                    existingContent: refine ? curFb?.content : undefined,
+                    refineInstruction: refine,
+                  });
+                  store.saveStudentFeedback(rosterStudent.student_id, fbPeriod, res.content, res.generatedBy);
+                  store.showToast(
+                    `${refine ? '已优化' : '已生成'} ${rosterStudent.student_name} 的学习反馈（${
+                      res.generatedBy === 'ai' ? 'AI' : '本地智能模板'
+                    }）`
+                  );
+                } catch (err) {
+                  setFbError(err instanceof Error ? err.message : '生成失败');
+                } finally {
+                  setFbLoading(false);
+                }
+              };
+
+              return (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={fbLoading}
+                      onClick={() => runGen()}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg cursor-pointer"
+                    >
+                      {fbLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                      {curFb ? '重新生成建议' : '一键生成建议'}
+                    </button>
+                    {curFb?.content && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await navigator.clipboard.writeText(curFb.content);
+                            store.showToast('已复制到剪贴板');
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          复制
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            exportStudentFeedbacksMarkdown(
+                              [rosterStudent],
+                              store.studentProfiles,
+                              store.studentFeedbacks,
+                              `${rosterStudent.student_name}_学习反馈.md`
+                            );
+                            store.showToast('已导出个人学习反馈 Markdown');
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          导出报告
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  {fbError && (
+                    <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">
+                      {fbError}
+                    </div>
+                  )}
+
+                  <textarea
+                    rows={6}
+                    value={curFb?.content || ''}
+                    onChange={(e) =>
+                      store.saveStudentFeedback(rosterStudent.student_id, fbPeriod, e.target.value, 'manual')
+                    }
+                    placeholder="点击「一键生成建议」自动结合学校年级、省份、成绩、考级获奖、完课及OJ表现生成反馈，也可直接手动编辑..."
+                    className="w-full p-2.5 text-xs leading-relaxed bg-slate-50 focus:bg-white border border-slate-200 focus:border-blue-500 rounded-lg text-slate-800 focus:outline-none resize-y"
+                  />
+
+                  {curFb?.content && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {['更温和鼓励（发给家长）', '更严谨具体（列训练计划）'].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          disabled={fbLoading}
+                          onClick={() => runGen(preset)}
+                          className="px-2 py-1 text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 rounded-md cursor-pointer"
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                      <div className="flex items-center gap-1 flex-1 min-w-[180px]">
+                        <input
+                          type="text"
+                          value={fbRefine}
+                          onChange={(e) => setFbRefine(e.target.value)}
+                          placeholder="自定义优化要求..."
+                          className="flex-1 h-7 px-2 text-xs bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:border-blue-500"
+                        />
+                        <button
+                          type="button"
+                          disabled={!fbRefine.trim() || fbLoading}
+                          onClick={() => {
+                            runGen(fbRefine.trim());
+                            setFbRefine('');
+                          }}
+                          className="px-2.5 h-7 text-xs font-bold text-white bg-slate-800 hover:bg-slate-900 disabled:opacity-40 rounded-md cursor-pointer"
+                        >
+                          优化
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </section>
+            </>
+          )}
         </div>
       </aside>
     </div>

@@ -527,6 +527,41 @@ export interface ExamAnalyticsResult {
   };
 }
 
+export interface StudentPersonalProfile {
+  studentId: string;
+  schoolGrade?: string;
+  province?: string;
+  academicScore?: string;
+  pastExamHistory?: string;
+  noiAwards?: string;
+  updatedAt: string;
+}
+
+export type FeedbackPeriodId = 'regular' | 'pre_exam' | 'post_exam' | 'term_summary';
+
+export const FEEDBACK_PERIODS: { id: FeedbackPeriodId; label: string; desc: string }[] = [
+  { id: 'regular', label: '平时课后阶段', desc: '聚焦近期完课、课堂习惯与 OJ 刷题节奏' },
+  { id: 'pre_exam', label: '赛前冲刺阶段', desc: '结合考级/信奥目标，指出卡点题与冲刺策略' },
+  { id: 'post_exam', label: '考后复盘阶段', desc: '总结考试得失、知识盲区与下一阶段规划' },
+  { id: 'term_summary', label: '学期综合评估', desc: '结合文化课背景、考级获奖与长期成长建议' },
+];
+
+export interface AiFeedbackConfig {
+  apiKey: string;
+  baseUrl: string;
+  model: string;
+  customPrompt?: string;
+  rememberKey: boolean;
+}
+
+export interface StudentPeriodFeedback {
+  studentId: string;
+  period: FeedbackPeriodId;
+  content: string;
+  generatedBy: 'ai' | 'local' | 'manual';
+  updatedAt: string;
+}
+
 export interface UnifiedBackupPayload {
   version: number;
   exportedAt: string;
@@ -544,6 +579,8 @@ export interface UnifiedBackupPayload {
   customExamLevels?: ExamLevelDef[];
   examSheets?: ExamSheetSource[];
   examProfiles?: Record<string, StudentExamProfile>;
+  studentProfiles?: Record<string, StudentPersonalProfile>;
+  studentFeedbacks?: Record<string, StudentPeriodFeedback>;
   liveSyncConfig?: Partial<LiveSyncConfig>;
 }
 

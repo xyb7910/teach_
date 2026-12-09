@@ -1,22 +1,25 @@
 import * as XLSX from 'xlsx';
-import type {
-  AnchoredRosterStudent,
-  CompletionRecord,
-  CompletionSource,
-  CourseStatus,
-  CourseStudentWeekSummary,
-  ExamAnalyticsResult,
-  ExamLevelDef,
-  ExamSheetSource,
-  FollowUpStatus,
-  OjMatchedStudent,
-  OjProblemDef,
-  OjRawAccountRecord,
-  OjTrainingSource,
-  ReasonTagDef,
-  StudentExamProfile,
-  StudentOjNote,
-  UnifiedBackupPayload,
+import {
+  FEEDBACK_PERIODS,
+  type AnchoredRosterStudent,
+  type CompletionRecord,
+  type CompletionSource,
+  type CourseStatus,
+  type CourseStudentWeekSummary,
+  type ExamAnalyticsResult,
+  type ExamLevelDef,
+  type ExamSheetSource,
+  type FollowUpStatus,
+  type OjMatchedStudent,
+  type OjProblemDef,
+  type OjRawAccountRecord,
+  type OjTrainingSource,
+  type ReasonTagDef,
+  type StudentExamProfile,
+  type StudentOjNote,
+  type StudentPeriodFeedback,
+  type StudentPersonalProfile,
+  type UnifiedBackupPayload,
 } from '../types/dashboard';
 import {
   aggregateWeeklyStudents,
@@ -1575,5 +1578,189 @@ export function downloadExamTemplateXlsx(
   ];
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detailedRows), '逐题得分模板');
   XLSX.writeFile(wb, `比赛考级_逐题明细模板_${isoDate(new Date())}.xlsx`);
+}
+
+/**
+ * 下载学生个人档案 Excel 模板（学校年级、省份、成绩、之前考级情况、信奥赛获奖情况）
+ */
+export function downloadStudentProfileTemplateXlsx(
+  roster: { student_id: string; student_name: string; class_id?: string }[] = []
+): void {
+  const wb = XLSX.utils.book_new();
+  const sampleRows =
+    roster.length > 0
+      ? roster.slice(0, 15).map((s, idx) => ({
+          学生ID: s.student_id,
+          姓名: s.student_name,
+          班级: s.class_id || '',
+          学校年级: idx === 0 ? '人大附中 · 初二' : '',
+          省份: idx === 0 ? '北京' : '',
+          在校成绩: idx === 0 ? '数学96 / 年级前10%' : '',
+          之前考级情况: idx === 0 ? 'GESP 3级 88分通过' : '',
+          信奥赛获奖情况: idx === 0 ? 'CSP-J 一等奖 / 蓝桥杯省一' : '',
+        }))
+      : [
+          {
+            学生ID: '20250001',
+            姓名: '张小明',
+            班级: '进阶A班',
+            学校年级: '人大附中 · 初二',
+            省份: '北京',
+            在校成绩: '数学96 / 年级前10%',
+            之前考级情况: 'GESP 3级 88分通过',
+            信奥赛获奖情况: 'CSP-J 一等奖 / 蓝桥杯省一',
+          },
+        ];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sampleRows), '学生个人信息');
+  XLSX.writeFile(wb, `学生个人信息导入模板_${isoDate(new Date())}.xlsx`);
+}
+
+/**
+ * 解析学生个人信息 Excel / CSV
+ */
+export async function parseStudentProfilesExcel(file: File): Promise<StudentPersonalProfile[]> {
+  const buf = await file.arrayBuffer();
+  const wb = XLSX.read(buf, { type: 'array' });
+  const sheet = wb.Sheets[wb.SheetNames[0]];
+  if (!sheet) throw new Error('未在文件中找到有效工作表');
+  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
+  if (!rows.length) throw new Error('表格为空，请先填写学员个人信息');
+
+  const pick = (row: Record<string, unknown>, patterns: RegExp[]): string => {
+    for (const key of Object.keys(row)) {
+      const k = key.trim();
+      if (patterns.some((p) => p.test(k))) {
+        const val = String(row[key] ?? '').trim();
+        if (val) return val;
+      }
+    }
+    return '';
+  };
+
+  const out: StudentPersonalProfile[] = [];
+  const now = new Date().toISOString();
+
+  for (const row of rows) {
+    const rawId = pick(row, [/^(学生|学员)?\s*id$/i, /学号/, /uid/i]);
+    const studentId = normalizeStudentId(rawId);
+    if (!studentId) continue;
+
+    let schoolGrade = pick(row, [/学校.*年级/, /学校年级/, /就读学校/]);
+    if (!schoolGrade) {
+      const school = pick(row, [/^学校$/]);
+      const grade = pick(row, [/^年级$/]);
+      schoolGrade = [school, grade].filter(Boolean).join(' · ');
+    }
+    const province = pick(row, [/省份/, /省市/, /地区/]);
+    const academicScore = pick(row, [/在校成绩/, /文化课成绩/, /平时成绩/, /^成绩$/]);
+    const pastExamHistory = pick(row, [/之前.*考级/, /历史考级/, /考级情况/, /考级/]);
+    const noiAwards = pick(row, [/信奥.*获奖/, /信奥赛/, /竞赛获奖/, /获奖情况/, /奖项/]);
+
+    out.push({
+      studentId,
+      schoolGrade: schoolGrade || undefined,
+      province: province || undefined,
+      academicScore: academicScore || undefined,
+      pastExamHistory: pastExamHistory || undefined,
+      noiAwards: noiAwards || undefined,
+      updatedAt: now,
+    });
+  }
+
+  if (!out.length) {
+    throw new Error('未能识别到有效的「学生ID」列，请对照模板表头检查后重试');
+  }
+  return out;
+}
+
+/**
+ * 批量导出学员不同时期学习反馈建议（Excel）
+ */
+export function exportStudentFeedbacksXlsx(
+  roster: AnchoredRosterStudent[],
+  studentProfiles: Record<string, StudentPersonalProfile>,
+  studentFeedbacks: Record<string, StudentPeriodFeedback>
+): void {
+  const wb = XLSX.utils.book_new();
+  const rows: Record<string, unknown>[] = [];
+  const periodLabelMap = Object.fromEntries(FEEDBACK_PERIODS.map((p) => [p.id, p.label]));
+
+  roster.forEach((s) => {
+    const prof = studentProfiles[s.student_id];
+    const items = Object.values(studentFeedbacks).filter((f) => f.studentId === s.student_id);
+    if (!items.length) return;
+    items.forEach((fb) => {
+      rows.push({
+        班级: s.class_id,
+        学生ID: s.student_id,
+        姓名: s.student_name,
+        学校年级: prof?.schoolGrade || '',
+        省份: prof?.province || '',
+        在校成绩: prof?.academicScore || '',
+        之前考级情况: prof?.pastExamHistory || '',
+        信奥赛获奖情况: prof?.noiAwards || '',
+        反馈时期: periodLabelMap[fb.period] || fb.period,
+        来源: fb.generatedBy === 'ai' ? 'AI生成' : fb.generatedBy === 'local' ? '智能模板' : '人工编辑',
+        学习反馈建议: fb.content,
+        更新时间: new Date(fb.updatedAt).toLocaleString('zh-CN', { hour12: false }),
+      });
+    });
+  });
+
+  if (!rows.length) {
+    rows.push({ 提示: '暂无已生成的学习反馈记录，请先在学员详情或 AI 反馈中心生成建议' });
+  }
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), '学习反馈汇总');
+  XLSX.writeFile(wb, `学员多时期学习反馈报告_${isoDate(new Date())}.xlsx`);
+}
+
+/**
+ * 导出单人或全班学习反馈建议为 Markdown 文档
+ */
+export function exportStudentFeedbacksMarkdown(
+  students: AnchoredRosterStudent[],
+  studentProfiles: Record<string, StudentPersonalProfile>,
+  studentFeedbacks: Record<string, StudentPeriodFeedback>,
+  fileName?: string
+): void {
+  const periodLabelMap = Object.fromEntries(FEEDBACK_PERIODS.map((p) => [p.id, p.label]));
+  const lines: string[] = [
+    `# 学员个性化学习反馈报告`,
+    `> 导出时间：${new Date().toLocaleString('zh-CN', { hour12: false })}`,
+    '',
+  ];
+
+  students.forEach((s) => {
+    const prof = studentProfiles[s.student_id];
+    const fbs = Object.values(studentFeedbacks).filter((f) => f.studentId === s.student_id);
+    if (!fbs.length) return;
+    lines.push(`## ${s.student_name}（${s.class_id} · ${s.student_id}）`);
+    if (prof) {
+      const meta = [
+        prof.schoolGrade && `学校年级：${prof.schoolGrade}`,
+        prof.province && `省份：${prof.province}`,
+        prof.academicScore && `在校成绩：${prof.academicScore}`,
+        prof.pastExamHistory && `之前考级：${prof.pastExamHistory}`,
+        prof.noiAwards && `信奥赛获奖：${prof.noiAwards}`,
+      ].filter(Boolean);
+      if (meta.length) lines.push(`- **个人档案**：${meta.join(' ｜ ')}`);
+    }
+    lines.push(`- **近期课程完课率**：${(s.completion_rate * 100).toFixed(1)}%（最近：${s.latest_status}）`);
+    lines.push('');
+    fbs.forEach((fb) => {
+      lines.push(`### ${periodLabelMap[fb.period] || fb.period}`);
+      lines.push(fb.content.trim());
+      lines.push('');
+    });
+    lines.push('---', '');
+  });
+
+  const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName || `学员学习反馈_${isoDate(new Date())}.md`;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 

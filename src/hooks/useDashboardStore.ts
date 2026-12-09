@@ -6,10 +6,12 @@ import {
   DEFAULT_HTOJ_URL,
   DEFAULT_RISK_WEIGHTS,
   PRESET_EXAM_LEVELS,
+  type AiFeedbackConfig,
   type CompletionSource,
   type ExamFollowLogTag,
   type ExamLevelDef,
   type ExamSheetSource,
+  type FeedbackPeriodId,
   type FollowUpStatus,
   type LiveSyncConfig,
   type OjDeltaEvent,
@@ -18,6 +20,8 @@ import {
   type RiskWeightConfig,
   type StudentExamProfile,
   type StudentOjNote,
+  type StudentPeriodFeedback,
+  type StudentPersonalProfile,
   type UnifiedBackupPayload,
 } from '../types/dashboard';
 import {
@@ -31,6 +35,7 @@ import { buildSampleDataset } from '../utils/sampleData';
 
 const STORAGE_KEY = 'teachingDashboardUnifiedV5';
 const CRED_STORAGE_KEY = 'teachingDashboardHtojCredsV1';
+const AI_KEY_STORAGE_KEY = 'teachingDashboardAiKeyV1';
 
 export interface SyncStatusState {
   syncing: boolean;
@@ -55,6 +60,10 @@ interface PersistedState {
   customExamLevels: ExamLevelDef[];
   examSheets: ExamSheetSource[];
   examProfiles: Record<string, StudentExamProfile>;
+  studentProfiles: Record<string, StudentPersonalProfile>;
+  studentFeedbacks: Record<string, StudentPeriodFeedback>;
+  extensionsEnabled: boolean;
+  aiConfigMeta: Omit<AiFeedbackConfig, 'apiKey'>;
   liveSyncMeta: {
     trainingUrl: string;
     tid: string;
@@ -95,6 +104,17 @@ function loadPersisted(): PersistedState {
         customExamLevels: Array.isArray(parsed.customExamLevels) ? parsed.customExamLevels : [],
         examSheets: Array.isArray(parsed.examSheets) ? parsed.examSheets : [],
         examProfiles: parsed.examProfiles && typeof parsed.examProfiles === 'object' ? parsed.examProfiles : {},
+        studentProfiles:
+          parsed.studentProfiles && typeof parsed.studentProfiles === 'object' ? parsed.studentProfiles : {},
+        studentFeedbacks:
+          parsed.studentFeedbacks && typeof parsed.studentFeedbacks === 'object' ? parsed.studentFeedbacks : {},
+        extensionsEnabled: Boolean(parsed.extensionsEnabled),
+        aiConfigMeta: {
+          baseUrl: parsed.aiConfigMeta?.baseUrl || 'https://api.openai.com/v1',
+          model: parsed.aiConfigMeta?.model || 'gpt-4o-mini',
+          customPrompt: parsed.aiConfigMeta?.customPrompt || '',
+          rememberKey: Boolean(parsed.aiConfigMeta?.rememberKey),
+        },
         liveSyncMeta: {
           ...DEFAULT_LIVE_META,
           ...(parsed.liveSyncMeta || {}),
@@ -119,6 +139,15 @@ function loadPersisted(): PersistedState {
     customExamLevels: [],
     examSheets: [],
     examProfiles: {},
+    studentProfiles: {},
+    studentFeedbacks: {},
+    extensionsEnabled: false,
+    aiConfigMeta: {
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4o-mini',
+      customPrompt: '',
+      rememberKey: true,
+    },
     liveSyncMeta: DEFAULT_LIVE_META,
   };
 }
@@ -159,6 +188,27 @@ export function useDashboardStore() {
   const [customExamLevels, setCustomExamLevels] = useState<ExamLevelDef[]>(initial.customExamLevels);
   const [examSheets, setExamSheets] = useState<ExamSheetSource[]>(initial.examSheets);
   const [examProfiles, setExamProfiles] = useState<Record<string, StudentExamProfile>>(initial.examProfiles);
+  const [studentProfiles, setStudentProfiles] = useState<Record<string, StudentPersonalProfile>>(
+    initial.studentProfiles
+  );
+  const [studentFeedbacks, setStudentFeedbacks] = useState<Record<string, StudentPeriodFeedback>>(
+    initial.studentFeedbacks
+  );
+  const [extensionsEnabled, setExtensionsEnabledState] = useState<boolean>(initial.extensionsEnabled);
+  const [aiConfig, setAiConfigState] = useState<AiFeedbackConfig>(() => {
+    let savedKey = '';
+    try {
+      if (initial.aiConfigMeta.rememberKey) {
+        savedKey = localStorage.getItem(AI_KEY_STORAGE_KEY) || '';
+      }
+    } catch {
+      // ignore
+    }
+    return {
+      ...initial.aiConfigMeta,
+      apiKey: savedKey,
+    };
+  });
 
   const [liveSyncConfig, setLiveSyncConfig] = useState<LiveSyncConfig>({
     ...initial.liveSyncMeta,
@@ -200,6 +250,15 @@ export function useDashboardStore() {
       customExamLevels,
       examSheets,
       examProfiles,
+      studentProfiles,
+      studentFeedbacks,
+      extensionsEnabled,
+      aiConfigMeta: {
+        baseUrl: aiConfig.baseUrl,
+        model: aiConfig.model,
+        customPrompt: aiConfig.customPrompt,
+        rememberKey: aiConfig.rememberKey,
+      },
       liveSyncMeta: {
         trainingUrl: liveSyncConfig.trainingUrl,
         tid: liveSyncConfig.tid,
@@ -228,12 +287,93 @@ export function useDashboardStore() {
     customExamLevels,
     examSheets,
     examProfiles,
+    studentProfiles,
+    studentFeedbacks,
+    extensionsEnabled,
+    aiConfig.baseUrl,
+    aiConfig.model,
+    aiConfig.customPrompt,
+    aiConfig.rememberKey,
     liveSyncConfig.trainingUrl,
     liveSyncConfig.tid,
     liveSyncConfig.customApiUrl,
     liveSyncConfig.rememberCredentials,
     liveSyncConfig.pollIntervalSec,
   ]);
+
+  useEffect(() => {
+    try {
+      if (aiConfig.rememberKey && aiConfig.apiKey.trim()) {
+        localStorage.setItem(AI_KEY_STORAGE_KEY, aiConfig.apiKey.trim());
+      } else if (!aiConfig.rememberKey) {
+        localStorage.removeItem(AI_KEY_STORAGE_KEY);
+      }
+    } catch {
+      // ignore
+    }
+  }, [aiConfig.rememberKey, aiConfig.apiKey]);
+
+  const upsertStudentProfile = useCallback(
+    (studentId: string, patch: Partial<Omit<StudentPersonalProfile, 'studentId' | 'updatedAt'>>) => {
+      setStudentProfiles((prev) => ({
+        ...prev,
+        [studentId]: {
+          ...(prev[studentId] || { studentId }),
+          ...patch,
+          studentId,
+          updatedAt: new Date().toISOString(),
+        },
+      }));
+    },
+    []
+  );
+
+  const importStudentProfilesBatch = useCallback(
+    (items: StudentPersonalProfile[]) => {
+      setStudentProfiles((prev) => {
+        const next = { ...prev };
+        items.forEach((item) => {
+          next[item.studentId] = {
+            ...(next[item.studentId] || { studentId: item.studentId }),
+            ...item,
+            updatedAt: new Date().toISOString(),
+          };
+        });
+        return next;
+      });
+      showToast(`已导入/更新 ${items.length} 名学员的个人背景档案`);
+    },
+    [showToast]
+  );
+
+  const saveStudentFeedback = useCallback(
+    (studentId: string, period: FeedbackPeriodId, content: string, generatedBy: 'ai' | 'local' | 'manual') => {
+      const key = `${studentId}::${period}`;
+      setStudentFeedbacks((prev) => ({
+        ...prev,
+        [key]: {
+          studentId,
+          period,
+          content,
+          generatedBy,
+          updatedAt: new Date().toISOString(),
+        },
+      }));
+    },
+    []
+  );
+
+  const setAiConfig = useCallback((patch: Partial<AiFeedbackConfig>) => {
+    setAiConfigState((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const toggleExtensionsEnabled = useCallback(() => {
+    setExtensionsEnabledState((prev) => {
+      const next = !prev;
+      showToast(next ? '已开启扩展功能（学生档案与 AI 学习反馈）' : '已收起扩展功能，恢复日常视图');
+      return next;
+    });
+  }, [showToast]);
 
   // Persist or clear credentials strictly according to user opt-in
   useEffect(() => {
@@ -977,6 +1117,8 @@ export function useDashboardStore() {
       customExamLevels,
       examSheets,
       examProfiles,
+      studentProfiles,
+      studentFeedbacks,
       liveSyncConfig: {
         trainingUrl: liveSyncConfig.trainingUrl,
         tid: liveSyncConfig.tid,
@@ -999,6 +1141,13 @@ export function useDashboardStore() {
     customExamLevels,
     examSheets,
     examProfiles,
+    studentProfiles,
+    studentFeedbacks,
+    extensionsEnabled,
+    aiConfig.baseUrl,
+    aiConfig.model,
+    aiConfig.customPrompt,
+    aiConfig.rememberKey,
     liveSyncConfig.trainingUrl,
     liveSyncConfig.tid,
     liveSyncConfig.customApiUrl,
@@ -1033,6 +1182,15 @@ export function useDashboardStore() {
     allExamLevels,
     examSheets,
     examProfiles,
+    studentProfiles,
+    studentFeedbacks,
+    extensionsEnabled,
+    toggleExtensionsEnabled,
+    aiConfig,
+    setAiConfig,
+    upsertStudentProfile,
+    importStudentProfilesBatch,
+    saveStudentFeedback,
     examAnalytics,
     deltaEvents,
     liveSyncConfig,
