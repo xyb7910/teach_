@@ -540,16 +540,26 @@ export function StudentDrawer({
                 <Sparkles className="w-4 h-4 text-blue-600" />
                 AI 多时期学习反馈建议
               </h3>
-              {onOpenAiModal && (
-                <button
-                  type="button"
-                  onClick={onOpenAiModal}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md cursor-pointer"
-                >
-                  <KeyRound className="w-3 h-3" />
-                  {store.aiConfig.apiKey ? '已配置 API Key' : '上传/配置 API Key'}
-                </button>
-              )}
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={store.aiConfig.teacherName || ''}
+                  onChange={(e) => store.setAiConfig({ teacherName: e.target.value })}
+                  placeholder="老师姓名(如 陈老师)"
+                  maxLength={12}
+                  className="w-28 h-7 px-2 text-[11px] bg-slate-50 focus:bg-white border border-slate-200 rounded-md focus:outline-none focus:border-blue-500"
+                />
+                {onOpenAiModal && (
+                  <button
+                    type="button"
+                    onClick={onOpenAiModal}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md cursor-pointer"
+                  >
+                    <KeyRound className="w-3 h-3" />
+                    {store.aiConfig.apiKey ? '已配置 Key' : '配置 Key'}
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="flex flex-wrap gap-1.5">

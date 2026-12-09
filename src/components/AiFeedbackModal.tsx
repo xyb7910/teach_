@@ -362,6 +362,17 @@ export function AiFeedbackModal({ open, onClose, store }: Props) {
                       {p.label}
                     </button>
                   ))}
+                  <div className="inline-flex items-center gap-1.5 ml-1 pl-2 border-l border-slate-200">
+                    <span className="text-[11px] font-semibold text-slate-500">老师称呼:</span>
+                    <input
+                      type="text"
+                      value={store.aiConfig.teacherName || ''}
+                      onChange={(e) => store.setAiConfig({ teacherName: e.target.value })}
+                      placeholder="如：陈老师"
+                      maxLength={12}
+                      className="w-24 h-8 px-2 text-xs bg-slate-50 focus:bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">

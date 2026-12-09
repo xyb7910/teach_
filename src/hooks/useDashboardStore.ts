@@ -128,6 +128,7 @@ function loadPersisted(): PersistedState {
         aiConfigMeta: {
           baseUrl: parsed.aiConfigMeta?.baseUrl || 'https://api.openai.com/v1',
           model: parsed.aiConfigMeta?.model || 'gpt-4o-mini',
+          teacherName: parsed.aiConfigMeta?.teacherName || '',
           customPrompt: parsed.aiConfigMeta?.customPrompt || '',
           rememberKey: Boolean(parsed.aiConfigMeta?.rememberKey),
         },
@@ -164,6 +165,7 @@ function loadPersisted(): PersistedState {
     aiConfigMeta: {
       baseUrl: 'https://api.openai.com/v1',
       model: 'gpt-4o-mini',
+      teacherName: '',
       customPrompt: '',
       rememberKey: true,
     },
@@ -287,6 +289,7 @@ export function useDashboardStore() {
       aiConfigMeta: {
         baseUrl: aiConfig.baseUrl,
         model: aiConfig.model,
+        teacherName: aiConfig.teacherName,
         customPrompt: aiConfig.customPrompt,
         rememberKey: aiConfig.rememberKey,
       },
@@ -326,6 +329,7 @@ export function useDashboardStore() {
     extensionsEnabled,
     aiConfig.baseUrl,
     aiConfig.model,
+    aiConfig.teacherName,
     aiConfig.customPrompt,
     aiConfig.rememberKey,
     liveSyncConfig.trainingUrl,
@@ -1272,6 +1276,7 @@ export function useDashboardStore() {
     extensionsEnabled,
     aiConfig.baseUrl,
     aiConfig.model,
+    aiConfig.teacherName,
     aiConfig.customPrompt,
     aiConfig.rememberKey,
     liveSyncConfig.trainingUrl,

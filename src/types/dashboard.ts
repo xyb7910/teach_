@@ -621,6 +621,7 @@ export interface AiFeedbackConfig {
   apiKey: string;
   baseUrl: string;
   model: string;
+  teacherName?: string;
   customPrompt?: string;
   rememberKey: boolean;
 }
