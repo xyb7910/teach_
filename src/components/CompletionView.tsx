@@ -190,10 +190,19 @@ export function CompletionView({
             store.followUps,
             store.reasons,
             store.reasonTags,
-            store.followMeta
+            store.followMeta,
+            store.pinnedStudentReasons
           )
         : [],
-    [scopedRecords, targetWeeks, store.followUps, store.reasons, store.reasonTags, store.followMeta]
+    [
+      scopedRecords,
+      targetWeeks,
+      store.followUps,
+      store.reasons,
+      store.reasonTags,
+      store.followMeta,
+      store.pinnedStudentReasons,
+    ]
   );
 
   // Students scoped by class (for top visual charts & KPIs)
@@ -374,7 +383,8 @@ export function CompletionView({
         store.followUps,
         store.reasons,
         store.reasonTags,
-        store.followMeta
+        store.followMeta,
+        store.pinnedStudentReasons
       );
       const done = list.filter(
         (x) => x.weekly_status === '已完课' || x.follow_up_status === '已补课完成'
@@ -474,7 +484,17 @@ export function CompletionView({
         },
       ],
     };
-  }, [weeks, scopedRecords, classFilter, store.followUps, store.reasons, store.reasonTags, store.followMeta, activeWeek]);
+  }, [
+    weeks,
+    scopedRecords,
+    classFilter,
+    store.followUps,
+    store.reasons,
+    store.reasonTags,
+    store.followMeta,
+    store.pinnedStudentReasons,
+    activeWeek,
+  ]);
 
   // Chart 3: Class comparison horizontal stacked percentage bar
   const classOption = useMemo<echarts.EChartsOption>(() => {
@@ -1563,13 +1583,31 @@ export function CompletionView({
                           </select>
                         </td>
                         <td className="py-2.5 px-4">
-                          <div className="flex flex-wrap items-center gap-1 max-w-[200px]">
+                          <div className="flex flex-wrap items-center gap-1 max-w-[220px]">
+                            {store.pinnedStudentReasons[s.student_id]?.enabled && (
+                              <span
+                                title="已开启长期固定原因保留（跨周自动继承）"
+                                className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-bold rounded bg-blue-50 text-blue-700 border border-blue-200"
+                              >
+                                固定保留
+                              </span>
+                            )}
                             {s.reason_tags.length > 0 ? (
                               s.reason_tags.map((tag) => (
                                 <button
                                   key={tag}
                                   type="button"
-                                  onClick={() => store.toggleCourseReasonTag(s.key, tag)}
+                                  onClick={() => {
+                                    const pin = store.pinnedStudentReasons[s.student_id];
+                                    if (pin?.enabled && pin.tags.includes(tag)) {
+                                      store.updateStudentPinnedReason(s.student_id, {
+                                        tags: pin.tags.filter((x) => x !== tag),
+                                      });
+                                    }
+                                    if ((store.reasonTags[s.key] || []).includes(tag)) {
+                                      store.toggleCourseReasonTag(s.key, tag);
+                                    }
+                                  }}
                                   title="点击移除该原因标签"
                                   className="text-[11px] font-medium text-slate-700 hover:text-rose-600 bg-white/90 border border-slate-200/80 px-1.5 py-0.5 rounded cursor-pointer"
                                 >

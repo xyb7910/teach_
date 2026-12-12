@@ -634,6 +634,14 @@ export interface StudentPeriodFeedback {
   updatedAt: string;
 }
 
+export interface PinnedStudentReason {
+  studentId: string;
+  tags: string[];
+  remark: string;
+  enabled: boolean;
+  updatedAt: string;
+}
+
 export interface UnifiedBackupPayload {
   version: number;
   exportedAt: string;
@@ -642,6 +650,7 @@ export interface UnifiedBackupPayload {
   followUps: Record<string, FollowUpStatus>;
   followMeta: Record<string, string>;
   reasonTags: Record<string, string[]>;
+  pinnedStudentReasons?: Record<string, PinnedStudentReason>;
   customTags: ReasonTagDef[];
   hiddenBuiltinTags?: string[];
   riskWeights?: RiskWeightConfig;

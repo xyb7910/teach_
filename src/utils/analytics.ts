@@ -11,6 +11,7 @@ import {
   type OjOutOfRosterAccount,
   type OjProblemStats,
   type OjTrainingSource,
+  type PinnedStudentReason,
   type QuadrantId,
   type RiskLevel,
   type RiskWeightConfig,
@@ -108,7 +109,8 @@ export function aggregateWeeklyStudents(
   followUps: Record<string, FollowUpStatus>,
   reasons: Record<string, string>,
   reasonTags: Record<string, string[]>,
-  followMeta: Record<string, string>
+  followMeta: Record<string, string>,
+  pinnedReasons: Record<string, PinnedStudentReason> = {}
 ): CourseStudentWeekSummary[] {
   const weekRecs = records.filter((r) => mondayKey(r.scheduled_date) === weekKey);
   const byStudent = new Map<string, CompletionRecord[]>();
@@ -166,8 +168,20 @@ export function aggregateWeeklyStudents(
       recorded_minutes: rows.reduce((a, r) => a + (r.recorded_minutes || 0), 0),
       total_watch_minutes: rows.reduce((a, r) => a + (r.total_watch_minutes || 0), 0),
       follow_up_status: resolveFollowUpStatus(weeklyStatus, followUps[key]),
-      reason_tags: reasonTags[key] || [],
-      course_remark: reasons[key] || '',
+      reason_tags: (() => {
+        const weekTags = reasonTags[key] || [];
+        const pin = pinnedReasons[first.student_id];
+        if (!pin?.enabled || !pin.tags.length) return weekTags;
+        return Array.from(new Set([...pin.tags, ...weekTags]));
+      })(),
+      course_remark: (() => {
+        const weekRemark = reasons[key] || '';
+        const pin = pinnedReasons[first.student_id];
+        if (!pin?.enabled || !pin.remark.trim()) return weekRemark;
+        if (!weekRemark.trim()) return pin.remark;
+        if (weekRemark.includes(pin.remark.trim())) return weekRemark;
+        return `${pin.remark}；${weekRemark}`;
+      })(),
       updated_at: followMeta[key] || '',
       rows,
     });
@@ -207,7 +221,8 @@ export function aggregateMultiWeekStudents(
   followUps: Record<string, FollowUpStatus>,
   reasons: Record<string, string>,
   reasonTags: Record<string, string[]>,
-  followMeta: Record<string, string>
+  followMeta: Record<string, string>,
+  pinnedReasons: Record<string, PinnedStudentReason> = {}
 ): MultiWeekStudentSummary[] {
   if (!weekKeys.length) return [];
   const weekSet = new Set(weekKeys);
@@ -311,18 +326,31 @@ export function aggregateMultiWeekStudents(
       new Set(rows.map((r) => r.incomplete_reason).filter((x): x is string => Boolean(x)))
     ).join('；');
 
-    const mergedTags = Array.from(
+    const pin = pinnedReasons[first.student_id];
+    const weekTagsMerged = Array.from(
       new Set(
         weekBreakdown.flatMap((w) => reasonTags[followKey(first.class_id, first.student_id, w.weekKey)] || [])
       )
     );
-    const mergedRemark =
+    const mergedTags =
+      pin?.enabled && pin.tags.length
+        ? Array.from(new Set([...pin.tags, ...weekTagsMerged]))
+        : weekTagsMerged;
+    const weekRemarkVal =
       reasons[key] ||
       weekBreakdown
         .map((w) => reasons[followKey(first.class_id, first.student_id, w.weekKey)])
         .filter(Boolean)
         .slice(-1)[0] ||
       '';
+    const mergedRemark =
+      pin?.enabled && pin.remark.trim()
+        ? !weekRemarkVal.trim()
+          ? pin.remark
+          : weekRemarkVal.includes(pin.remark.trim())
+            ? weekRemarkVal
+            : `${pin.remark}；${weekRemarkVal}`
+        : weekRemarkVal;
 
     out.push({
       key,

@@ -235,7 +235,74 @@ export function StudentDrawer({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1.5">未完课大原因标签（可多选）</label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <label className="block text-xs font-medium text-slate-600">未完课大原因标签（可多选）</label>
+                {(() => {
+                  const pin = store.pinnedStudentReasons[rosterStudent.student_id];
+                  const isPinned = Boolean(pin?.enabled);
+                  return (
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={isPinned}
+                        onChange={(e) =>
+                          store.toggleStudentPinnedReason(
+                            rosterStudent.student_id,
+                            e.target.checked,
+                            currentReasonTags,
+                            currentCourseRemark
+                          )
+                        }
+                        className="rounded border-blue-300 text-blue-600"
+                      />
+                      <span>设为长期固定原因（跨周自动保留）</span>
+                    </label>
+                  );
+                })()}
+              </div>
+
+              {store.pinnedStudentReasons[rosterStudent.student_id]?.enabled && (() => {
+                const pin = store.pinnedStudentReasons[rosterStudent.student_id];
+                return (
+                  <div className="mb-2.5 p-2.5 rounded-lg bg-blue-50/70 border border-blue-200 space-y-2 text-xs">
+                    <div className="font-semibold text-blue-900">
+                      长期固定原因配置（所有周次及新导入周次将自动保留以下标签与说明）：
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {store.allReasonTags.map((t) => {
+                        const on = pin.tags.includes(t.name);
+                        return (
+                          <button
+                            key={t.name}
+                            type="button"
+                            onClick={() =>
+                              store.updateStudentPinnedReason(rosterStudent.student_id, {
+                                tags: on ? pin.tags.filter((x) => x !== t.name) : [...pin.tags, t.name],
+                              })
+                            }
+                            className={`px-2 py-0.5 text-[11px] rounded border cursor-pointer ${
+                              on
+                                ? 'bg-blue-600 text-white border-blue-600'
+                                : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300'
+                            }`}
+                          >
+                            {t.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="text"
+                      value={pin.remark}
+                      onChange={(e) =>
+                        store.updateStudentPinnedReason(rosterStudent.student_id, { remark: e.target.value })
+                      }
+                      placeholder="填写长期固定备注（如：周六晚学校晚自习固定请假，周日看回放）"
+                      className="w-full h-8 px-2.5 bg-white border border-blue-200 rounded-md focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                );
+              })()}
               <div className="flex flex-wrap gap-1.5">
                 {store.allReasonTags.map((t) => {
                   const selected = currentReasonTags.includes(t.name);

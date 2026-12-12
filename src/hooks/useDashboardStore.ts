@@ -20,6 +20,7 @@ import {
   type LiveSyncConfig,
   type OjDeltaEvent,
   type OjTrainingSource,
+  type PinnedStudentReason,
   type ReasonTagDef,
   type RiskWeightConfig,
   type StudentExamProfile,
@@ -55,6 +56,7 @@ interface PersistedState {
   followUps: Record<string, FollowUpStatus>;
   followMeta: Record<string, string>;
   reasonTags: Record<string, string[]>;
+  pinnedStudentReasons: Record<string, PinnedStudentReason>;
   customTags: ReasonTagDef[];
   hiddenBuiltinTags: string[];
   riskWeights: RiskWeightConfig;
@@ -99,6 +101,10 @@ function loadPersisted(): PersistedState {
         followUps: parsed.followUps && typeof parsed.followUps === 'object' ? parsed.followUps : {},
         followMeta: parsed.followMeta && typeof parsed.followMeta === 'object' ? parsed.followMeta : {},
         reasonTags: parsed.reasonTags && typeof parsed.reasonTags === 'object' ? parsed.reasonTags : {},
+        pinnedStudentReasons:
+          parsed.pinnedStudentReasons && typeof parsed.pinnedStudentReasons === 'object'
+            ? parsed.pinnedStudentReasons
+            : {},
         customTags: Array.isArray(parsed.customTags) ? parsed.customTags : [],
         hiddenBuiltinTags: Array.isArray(parsed.hiddenBuiltinTags) ? parsed.hiddenBuiltinTags : [],
         riskWeights:
@@ -147,6 +153,7 @@ function loadPersisted(): PersistedState {
     followUps: {},
     followMeta: {},
     reasonTags: {},
+    pinnedStudentReasons: {},
     customTags: [],
     hiddenBuiltinTags: [],
     riskWeights: { ...DEFAULT_RISK_WEIGHTS },
@@ -197,6 +204,9 @@ export function useDashboardStore() {
   const [followUps, setFollowUps] = useState<Record<string, FollowUpStatus>>(initial.followUps);
   const [followMeta, setFollowMeta] = useState<Record<string, string>>(initial.followMeta);
   const [reasonTags, setReasonTags] = useState<Record<string, string[]>>(initial.reasonTags);
+  const [pinnedStudentReasons, setPinnedStudentReasons] = useState<Record<string, PinnedStudentReason>>(
+    initial.pinnedStudentReasons
+  );
   const [customTags, setCustomTags] = useState<ReasonTagDef[]>(initial.customTags);
   const [hiddenBuiltinTags, setHiddenBuiltinTags] = useState<string[]>(initial.hiddenBuiltinTags);
   const [riskWeights, setRiskWeightsState] = useState<RiskWeightConfig>(initial.riskWeights);
@@ -271,6 +281,7 @@ export function useDashboardStore() {
       followUps,
       followMeta,
       reasonTags,
+      pinnedStudentReasons,
       customTags,
       hiddenBuiltinTags,
       riskWeights,
@@ -561,6 +572,50 @@ export function useDashboardStore() {
   anchoredRosterRef.current = anchoredRoster;
   const ojNotesRef = useRef(ojNotes);
   ojNotesRef.current = ojNotes;
+
+  const toggleStudentPinnedReason = useCallback(
+    (studentId: string, enabled: boolean, fallbackTags: string[] = [], fallbackRemark = '') => {
+      setPinnedStudentReasons((prev) => {
+        const cur = prev[studentId];
+        return {
+          ...prev,
+          [studentId]: {
+            studentId,
+            enabled,
+            tags: enabled ? (cur?.tags?.length ? cur.tags : fallbackTags) : cur?.tags || [],
+            remark: enabled ? (cur?.remark?.trim() ? cur.remark : fallbackRemark) : cur?.remark || '',
+            updatedAt: new Date().toISOString(),
+          },
+        };
+      });
+      showToast(enabled ? '已开启该生「长期固定原因保留」，跨周将自动继承' : '已关闭该生长期固定原因保留');
+    },
+    [showToast]
+  );
+
+  const updateStudentPinnedReason = useCallback(
+    (studentId: string, patch: Partial<Pick<PinnedStudentReason, 'tags' | 'remark' | 'enabled'>>) => {
+      setPinnedStudentReasons((prev) => {
+        const cur = prev[studentId] || {
+          studentId,
+          tags: [],
+          remark: '',
+          enabled: true,
+          updatedAt: new Date().toISOString(),
+        };
+        return {
+          ...prev,
+          [studentId]: {
+            ...cur,
+            ...patch,
+            studentId,
+            updatedAt: new Date().toISOString(),
+          },
+        };
+      });
+    },
+    []
+  );
 
   const setCourseFollowUp = useCallback((key: string, status: FollowUpStatus) => {
     setFollowUps((prev) => ({ ...prev, [key]: status }));
@@ -1232,6 +1287,7 @@ export function useDashboardStore() {
       followUps,
       followMeta,
       reasonTags,
+      pinnedStudentReasons,
       customTags,
       hiddenBuiltinTags,
       riskWeights,
@@ -1293,6 +1349,9 @@ export function useDashboardStore() {
     followUps,
     followMeta,
     reasonTags,
+    pinnedStudentReasons,
+    toggleStudentPinnedReason,
+    updateStudentPinnedReason,
     customTags,
     hiddenBuiltinTags,
     allReasonTags,
