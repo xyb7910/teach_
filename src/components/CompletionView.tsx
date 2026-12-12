@@ -451,6 +451,7 @@ export function CompletionView({
       grid: { top: 28, left: 36, right: 42, bottom: allWeekStats.length > 5 ? 48 : 38 },
       xAxis: {
         type: 'category',
+        triggerEvent: true,
         data: allWeekStats.map((x) => `${x.indexLabel}\n${x.shortLabel}`),
         axisLine: { lineStyle: { color: '#CBD5E1' } },
         axisLabel: {
@@ -461,6 +462,7 @@ export function CompletionView({
           rotate: allWeekStats.length > 7 ? 20 : 0,
         },
       },
+      dataZoom: allWeekStats.length > 8 ? [{ type: 'inside', xAxisIndex: 0 }] : undefined,
       yAxis: [
         {
           type: 'value',
@@ -907,19 +909,67 @@ export function CompletionView({
           </div>
           <EChartBox
             option={trendOption}
-            height={226}
+            height={212}
             onChartClick={(p) => {
               const data = p.data as { weekKey?: string } | undefined;
-              if (data?.weekKey) {
-                if (weekScopeMode === 'single' && activeWeek === data.weekKey && weeks.length > 1) {
+              let clickedWeek = data?.weekKey;
+              if (!clickedWeek && typeof p.dataIndex === 'number' && allWeekStats[p.dataIndex]) {
+                clickedWeek = allWeekStats[p.dataIndex].wk;
+              }
+              if (!clickedWeek && p.componentType === 'xAxis' && typeof p.value === 'string') {
+                const found = allWeekStats.find((w) => `${w.indexLabel}\n${w.shortLabel}` === p.value);
+                clickedWeek = found?.wk;
+              }
+              if (clickedWeek) {
+                if (weekScopeMode === 'single' && activeWeek === clickedWeek && weeks.length > 1) {
                   setWeekScopeMode('all');
                 } else {
-                  setSelectedWeek(data.weekKey);
+                  setSelectedWeek(clickedWeek);
                   setWeekScopeMode('single');
                 }
               }
             }}
           />
+          {allWeekStats.length > 1 && (
+            <div className="mt-2 pt-2 border-t border-slate-100 flex items-center gap-1.5 overflow-x-auto">
+              <button
+                type="button"
+                onClick={() => setWeekScopeMode('all')}
+                className={`px-2 py-0.5 text-[11px] font-medium rounded border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  weekScopeMode === 'all'
+                    ? 'bg-blue-600 text-white border-blue-600'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                全部 {allWeekStats.length} 周
+              </button>
+              {allWeekStats.map((w) => {
+                const isSelected = weekScopeMode === 'single' && activeWeek === w.wk;
+                return (
+                  <button
+                    key={w.wk}
+                    type="button"
+                    onClick={() => {
+                      if (isSelected) {
+                        setWeekScopeMode('all');
+                      } else {
+                        setSelectedWeek(w.wk);
+                        setWeekScopeMode('single');
+                      }
+                    }}
+                    className={`px-2 py-0.5 text-[11px] font-medium rounded border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 border-slate-200 hover:border-blue-300'
+                    }`}
+                    title={`${w.fullLabel}${w.lessonHint ? ` · ${w.lessonHint}` : ''}（完课率 ${w.rate}%）`}
+                  >
+                    {w.indexLabel} <span className="font-mono opacity-80">{w.rate}%</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-4">
