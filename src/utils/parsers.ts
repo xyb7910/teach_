@@ -494,15 +494,38 @@ function parseRawMultiHeaderSheet(
     subHeaders.push(String(getMergedWsCell(ws, subHeaderRow, c) || '').trim());
   }
 
-  let firstLessonCol = range.e.c + 1;
+  let firstLessonSignalCol = range.e.c + 1;
   for (let c = 0; c <= range.e.c; c++) {
     const h = subHeaders[c];
     if (h === '环节完成状态' || h === '直播进入时间' || h === '直播观看时长' || h === '观看总时长') {
-      firstLessonCol = c;
+      firstLessonSignalCol = c;
       break;
     }
   }
-  if (firstLessonCol > range.e.c) return [];
+  if (firstLessonSignalCol > range.e.c) return [];
+
+  // A lesson block can start several columns before '直播进入时间'/'环节完成状态' (e.g. '学习时长', '消息总数', etc.)
+  let firstLessonCol = firstLessonSignalCol;
+  const lessonSignalMerge = (ws['!merges'] || []).find(
+    (m) =>
+      m.s.r === lessonRow &&
+      m.e.r === lessonRow &&
+      m.s.c <= firstLessonSignalCol &&
+      m.e.c >= firstLessonSignalCol,
+  );
+  if (lessonSignalMerge) {
+    firstLessonCol = lessonSignalMerge.s.c;
+  } else {
+    const signalLessonLabel = String(getMergedWsCell(ws, lessonRow, firstLessonSignalCol) || '').trim();
+    while (firstLessonCol > 0 && signalLessonLabel) {
+      const prevLessonLabel = String(getMergedWsCell(ws, lessonRow, firstLessonCol - 1) || '').trim();
+      if (prevLessonLabel === signalLessonLabel && prevLessonLabel !== subHeaders[firstLessonCol - 1]) {
+        firstLessonCol--;
+      } else {
+        break;
+      }
+    }
+  }
 
   const infoHeaders = subHeaders.slice(0, firstLessonCol);
   const idCol = (() => {
