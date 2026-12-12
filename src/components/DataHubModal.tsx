@@ -7,6 +7,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import type { CompletionSource } from '../types/dashboard';
 import type { DashboardStore } from '../hooks/useDashboardStore';
 import {
   downloadStudentProfileTemplateXlsx,
@@ -31,34 +32,38 @@ export function DataHubModal({ open, store, onClose, onOpenExamUpload }: DataHub
 
   if (!open) return null;
 
-  const handleCompletionUpload = async (files: FileList | null) => {
-    if (!files?.length) return;
+  const handleCompletionUpload = async (fileList: File[]) => {
+    if (!fileList.length) return;
     setStatusMsg(null);
-    let addedCount = 0;
     let totalRecords = 0;
     const uniqueStudents = new Set<string>();
+    const allSources: CompletionSource[] = [];
     const errors: string[] = [];
+    let mergedBackupMeta: Parameters<typeof store.addCompletionSources>[2] = undefined;
 
-    for (let i = 0; i < files.length; i++) {
+    for (let i = 0; i < fileList.length; i++) {
       try {
-        const res = await parseCompletionFile(files[i]);
-        store.addCompletionSources(res.sources, i === 0 ? importMode : 'append', res.backupMeta);
-        res.sources.forEach((src) => {
-          totalRecords += src.records.length;
-          src.records.forEach((r) => uniqueStudents.add(r.student_id));
-        });
-        addedCount +=
-          res.sources.length ||
-          (res.backupMeta?.ojSources?.length || res.backupMeta?.examSheets?.length ? 1 : 0);
+        const res = await parseCompletionFile(fileList[i]);
+        if (res.sources.length) {
+          allSources.push(...res.sources);
+          res.sources.forEach((src) => {
+            totalRecords += src.records.length;
+            src.records.forEach((r) => uniqueStudents.add(r.student_id));
+          });
+        }
+        if (res.backupMeta) {
+          mergedBackupMeta = { ...(mergedBackupMeta || {}), ...res.backupMeta };
+        }
       } catch (err) {
-        errors.push(`${files[i].name}：${err instanceof Error ? err.message : '解析失败'}`);
+        errors.push(`${fileList[i].name}：${err instanceof Error ? err.message : '解析失败'}`);
       }
     }
 
-    if (addedCount > 0) {
+    if (allSources.length > 0 || mergedBackupMeta) {
+      store.addCompletionSources(allSources, importMode, mergedBackupMeta);
       const detail =
         totalRecords > 0 ? `（共 ${uniqueStudents.size} 名学员 · ${totalRecords} 条课程记录）` : '';
-      const msg = `成功导入 ${addedCount} 个完课/备份数据源${detail}${errors.length ? `，另有 ${errors.length} 个文件失败` : ''}`;
+      const msg = `成功导入 ${allSources.length || 1} 个完课/备份数据源${detail}${errors.length ? `，另有 ${errors.length} 个文件失败：${errors.join('；')}` : ''}`;
       setStatusMsg({ type: 'ok', text: msg });
       store.showToast(msg);
     } else if (errors.length) {
@@ -66,13 +71,13 @@ export function DataHubModal({ open, store, onClose, onOpenExamUpload }: DataHub
     }
   };
 
-  const handleOjUpload = async (files: FileList | null) => {
-    if (!files?.length) return;
+  const handleOjUpload = async (fileList: File[]) => {
+    if (!fileList.length) return;
     setStatusMsg(null);
     let okCount = 0;
     let totalRows = 0;
     const errors: string[] = [];
-    for (const file of Array.from(files)) {
+    for (const file of fileList) {
       try {
         const src = await parseOjExcelFile(file);
         store.upsertOjSource(src, true);
@@ -120,12 +125,12 @@ export function DataHubModal({ open, store, onClose, onOpenExamUpload }: DataHub
     store.showToast('全量教学数据 Excel（含完课、OJ 与比赛考级）已导出');
   };
 
-  const handleStudentProfilesUpload = async (files: FileList | null) => {
-    if (!files?.length) return;
+  const handleStudentProfilesUpload = async (fileList: File[]) => {
+    if (!fileList.length) return;
     setStatusMsg(null);
     try {
       let total = 0;
-      for (const file of Array.from(files)) {
+      for (const file of fileList) {
         const items = await parseStudentProfilesExcel(file);
         store.importStudentProfilesBatch(items);
         total += items.length;
@@ -197,10 +202,22 @@ export function DataHubModal({ open, store, onClose, onOpenExamUpload }: DataHub
               </div>
             </div>
 
-            <label className="flex items-center justify-center gap-3 border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-xl py-5 px-4 cursor-pointer bg-slate-50 hover:bg-blue-50/40 transition-colors">
+            <label
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const list = Array.from(e.dataTransfer.files || []);
+                if (list.length) void handleCompletionUpload(list);
+              }}
+              className="flex items-center justify-center gap-3 border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-xl py-5 px-4 cursor-pointer bg-slate-50 hover:bg-blue-50/40 transition-colors"
+            >
               <Upload className="w-5 h-5 text-blue-600" />
               <div>
-                <div className="font-semibold text-slate-800">点击上传完课表或 JSON 备份（支持多选）</div>
+                <div className="font-semibold text-slate-800">点击或拖拽上传多份完课表 / JSON 备份（支持同时多选）</div>
                 <div className="text-slate-500 mt-0.5">支持 .xlsx / .xls / .csv / .json</div>
               </div>
               <input
@@ -209,8 +226,9 @@ export function DataHubModal({ open, store, onClose, onOpenExamUpload }: DataHub
                 accept=".xlsx,.xls,.csv,.json"
                 className="hidden"
                 onChange={(e) => {
-                  handleCompletionUpload(e.target.files);
+                  const list = Array.from(e.target.files || []);
                   e.target.value = '';
+                  void handleCompletionUpload(list);
                 }}
               />
             </label>
@@ -262,8 +280,9 @@ export function DataHubModal({ open, store, onClose, onOpenExamUpload }: DataHub
                 accept=".xlsx,.xlsm,.xls,.csv"
                 className="hidden"
                 onChange={(e) => {
-                  handleOjUpload(e.target.files);
+                  const list = Array.from(e.target.files || []);
                   e.target.value = '';
+                  void handleOjUpload(list);
                 }}
               />
             </label>
@@ -392,8 +411,9 @@ export function DataHubModal({ open, store, onClose, onOpenExamUpload }: DataHub
                 accept=".xlsx,.xls,.csv"
                 className="hidden"
                 onChange={(e) => {
-                  handleStudentProfilesUpload(e.target.files);
+                  const list = Array.from(e.target.files || []);
                   e.target.value = '';
+                  void handleStudentProfilesUpload(list);
                 }}
               />
             </label>

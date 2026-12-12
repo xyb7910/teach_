@@ -154,6 +154,9 @@ export function CompletionView({
     if (sourceChanged && store.completionSources.length > 0) {
       const newestSource = store.completionSources[store.completionSources.length - 1];
       const newestWeeks = getAllWeeks(newestSource.records);
+      if (weeks.length > 1) {
+        setWeekScopeMode('all');
+      }
       if (newestWeeks.length) {
         setSelectedWeek(newestWeeks[newestWeeks.length - 1]);
         return;
@@ -1520,25 +1523,35 @@ export function CompletionView({
                             )}
                           </div>
                           {isMultiWeekMode && s.weekBreakdown.length > 0 && (
-                            <div className="mt-1 flex flex-wrap gap-1">
+                            <div className="mt-1.5 flex flex-wrap gap-1 max-w-[260px]">
                               {s.weekBreakdown.map((wb) => {
                                 const isMakeup = wb.status !== '已完课' && wb.followUpStatus === '已补课完成';
                                 const cls =
                                   wb.status === '已完课'
-                                    ? 'bg-emerald-500'
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                     : isMakeup
-                                      ? 'bg-violet-500'
+                                      ? 'bg-violet-50 text-violet-700 border-violet-200'
                                       : wb.status === '到课未完课'
-                                        ? 'bg-amber-500'
-                                        : 'bg-rose-500';
+                                        ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                        : 'bg-rose-50 text-rose-700 border-rose-200';
+                                const shortStatus =
+                                  wb.status === '已完课'
+                                    ? '完课'
+                                    : isMakeup
+                                      ? '已补'
+                                      : wb.status === '到课未完课'
+                                        ? `${wb.completed}/${wb.expected}`
+                                        : '缺勤';
                                 return (
                                   <button
                                     key={wb.weekKey}
                                     type="button"
                                     onClick={() => onOpenStudentDrawer(s.student_id, wb.weekKey)}
-                                    title={`${wb.shortLabel}：${wb.status}（${wb.completed}/${wb.expected}节）`}
-                                    className={`w-3.5 h-2 rounded-[2px] ${cls} opacity-90 hover:opacity-100 cursor-pointer`}
-                                  />
+                                    title={`${wb.shortLabel}：${wb.status}（${wb.completed}/${wb.expected}节）${wb.missingCourses ? ` · 缺：${wb.missingCourses}` : ''}`}
+                                    className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border ${cls} hover:opacity-85 cursor-pointer`}
+                                  >
+                                    {wb.weekKey.slice(5).replace('-', '/')} {shortStatus}
+                                  </button>
                                 );
                               })}
                             </div>
