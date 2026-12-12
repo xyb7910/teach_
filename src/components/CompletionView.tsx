@@ -36,6 +36,7 @@ import {
   evaluateStudentRisk,
   getAllClasses,
   getAllWeeks,
+  mondayKey,
   RISK_META,
   weekRange,
 } from '../utils/analytics';
@@ -367,21 +368,22 @@ export function CompletionView({
           left: 'center',
           top: '48%',
           style: {
-            text: '本周完课率',
+            text: isMultiWeekMode ? `${targetWeeks.length}周综合完课率` : '本周完课率',
             fill: '#64748B',
             fontSize: 11,
           },
         },
       ],
     }),
-    [kpi]
+    [kpi, isMultiWeekMode, targetWeeks.length]
   );
 
-  // Chart 2: Multi-week stacked status + completion rate curve
-  const trendOption = useMemo<echarts.EChartsOption>(() => {
-    const weekStats = weeks.map((wk) => {
+  // 全量周次统计（无论当前筛选单周还是多周，均统计表格中的全部周次）
+  const allWeekStats = useMemo(() => {
+    const classFiltered = scopedRecords.filter((r) => classFilter === 'all' || r.class_id === classFilter);
+    return weeks.map((wk, idx) => {
       const list = aggregateWeeklyStudents(
-        scopedRecords.filter((r) => classFilter === 'all' || r.class_id === classFilter),
+        classFiltered,
         wk,
         store.followUps,
         store.reasons,
@@ -399,9 +401,41 @@ export function CompletionView({
         (x) => x.weekly_status === '未到课' && x.follow_up_status !== '已补课完成'
       ).length;
       const rate = list.length ? +((done / list.length) * 100).toFixed(1) : 0;
-      return { wk, label: weekRange(wk).short, done, part, abs, rate };
+      const lessons = Array.from(
+        new Set(
+          classFiltered
+            .filter((r) => r.scheduled_date && mondayKey(r.scheduled_date) === wk)
+            .map((r) => r.lesson || r.course_name)
+            .filter(Boolean)
+        )
+      ).slice(0, 2);
+      return {
+        wk,
+        indexLabel: `第${idx + 1}周`,
+        shortLabel: weekRange(wk).short,
+        fullLabel: weekRange(wk).full,
+        lessonHint: lessons.join('、'),
+        total: list.length,
+        done,
+        part,
+        abs,
+        rate,
+      };
     });
+  }, [
+    weeks,
+    scopedRecords,
+    classFilter,
+    store.followUps,
+    store.reasons,
+    store.reasonTags,
+    store.followMeta,
+    store.pinnedStudentReasons,
+  ]);
 
+  // Chart 2: Multi-week stacked status + completion rate curve (always shows ALL weeks)
+  const trendOption = useMemo<echarts.EChartsOption>(() => {
+    const targetSet = new Set(targetWeeks);
     return {
       tooltip: {
         trigger: 'axis',
@@ -413,12 +447,18 @@ export function CompletionView({
         itemHeight: 10,
         textStyle: { color: '#475569', fontSize: 11 },
       },
-      grid: { top: 22, left: 36, right: 42, bottom: 38 },
+      grid: { top: 28, left: 36, right: 42, bottom: allWeekStats.length > 5 ? 48 : 38 },
       xAxis: {
         type: 'category',
-        data: weekStats.map((x) => x.label),
+        data: allWeekStats.map((x) => `${x.indexLabel}\n${x.shortLabel}`),
         axisLine: { lineStyle: { color: '#CBD5E1' } },
-        axisLabel: { color: '#475569', fontSize: 11 },
+        axisLabel: {
+          color: '#475569',
+          fontSize: 10.5,
+          interval: 0,
+          lineHeight: 14,
+          rotate: allWeekStats.length > 7 ? 20 : 0,
+        },
       },
       yAxis: [
         {
@@ -443,36 +483,36 @@ export function CompletionView({
           name: '已完课',
           type: 'bar',
           stack: 'status',
-          barMaxWidth: 26,
+          barMaxWidth: 28,
           itemStyle: { color: '#16A34A' },
-          data: weekStats.map((x) => ({
+          data: allWeekStats.map((x) => ({
             value: x.done,
             weekKey: x.wk,
-            itemStyle: { opacity: x.wk === activeWeek ? 1 : 0.72 },
+            itemStyle: { opacity: targetSet.has(x.wk) ? 1 : 0.35 },
           })),
         },
         {
           name: '到课未完课',
           type: 'bar',
           stack: 'status',
-          barMaxWidth: 26,
+          barMaxWidth: 28,
           itemStyle: { color: '#D97706' },
-          data: weekStats.map((x) => ({
+          data: allWeekStats.map((x) => ({
             value: x.part,
             weekKey: x.wk,
-            itemStyle: { opacity: x.wk === activeWeek ? 1 : 0.72 },
+            itemStyle: { opacity: targetSet.has(x.wk) ? 1 : 0.35 },
           })),
         },
         {
           name: '未到课',
           type: 'bar',
           stack: 'status',
-          barMaxWidth: 26,
+          barMaxWidth: 28,
           itemStyle: { color: '#DC2626', borderRadius: [3, 3, 0, 0] },
-          data: weekStats.map((x) => ({
+          data: allWeekStats.map((x) => ({
             value: x.abs,
             weekKey: x.wk,
-            itemStyle: { opacity: x.wk === activeWeek ? 1 : 0.72 },
+            itemStyle: { opacity: targetSet.has(x.wk) ? 1 : 0.35 },
           })),
         },
         {
@@ -483,21 +523,19 @@ export function CompletionView({
           symbolSize: 7,
           lineStyle: { color: '#2563EB', width: 2.5 },
           itemStyle: { color: '#2563EB' },
-          data: weekStats.map((x) => ({ value: x.rate, weekKey: x.wk })),
+          label: {
+            show: allWeekStats.length <= 10,
+            position: 'top',
+            formatter: '{c}%',
+            fontSize: 10.5,
+            fontWeight: 700,
+            color: '#1D4ED8',
+          },
+          data: allWeekStats.map((x) => ({ value: x.rate, weekKey: x.wk })),
         },
       ],
     };
-  }, [
-    weeks,
-    scopedRecords,
-    classFilter,
-    store.followUps,
-    store.reasons,
-    store.reasonTags,
-    store.followMeta,
-    store.pinnedStudentReasons,
-    activeWeek,
-  ]);
+  }, [allWeekStats, targetWeeks]);
 
   // Chart 3: Class comparison horizontal stacked percentage bar
   const classOption = useMemo<echarts.EChartsOption>(() => {
@@ -819,7 +857,9 @@ export function CompletionView({
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5" aria-label="完课多维可视化">
         <div className="lg:col-span-3 bg-white border border-slate-200 rounded-xl p-5">
           <div className="flex items-center justify-between mb-2">
-            <h2 className="text-sm font-semibold text-slate-900">本周三态构成</h2>
+            <h2 className="text-sm font-semibold text-slate-900">
+              {isMultiWeekMode ? `多周三态构成（${targetWeeks.length}周）` : '本周三态构成'}
+            </h2>
             <span className="text-xs text-slate-400">点击切片筛选</span>
           </div>
           <EChartBox
@@ -836,15 +876,35 @@ export function CompletionView({
 
         <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5">
           <div className="flex items-center justify-between mb-2">
-            <h2 className="text-sm font-semibold text-slate-900">周次完课趋势与三态堆叠</h2>
-            <span className="text-xs text-slate-400">点击柱体切换周次</span>
+            <h2 className="text-sm font-semibold text-slate-900">
+              周次完课趋势与三态堆叠（全部 {allWeekStats.length} 周）
+            </h2>
+            <div className="flex items-center gap-2">
+              {weekScopeMode === 'single' && weeks.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setWeekScopeMode('all')}
+                  className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
+                >
+                  看全部周次
+                </button>
+              )}
+              <span className="text-xs text-slate-400">点击柱体聚焦/取消</span>
+            </div>
           </div>
           <EChartBox
             option={trendOption}
-            height={230}
+            height={238}
             onChartClick={(p) => {
               const data = p.data as { weekKey?: string } | undefined;
-              if (data?.weekKey) setSelectedWeek(data.weekKey);
+              if (data?.weekKey) {
+                if (weekScopeMode === 'single' && activeWeek === data.weekKey && weeks.length > 1) {
+                  setWeekScopeMode('all');
+                } else {
+                  setSelectedWeek(data.weekKey);
+                  setWeekScopeMode('single');
+                }
+              }
             }}
           />
         </div>
@@ -865,6 +925,93 @@ export function CompletionView({
           />
         </div>
       </section>
+
+      {/* Multi-week intuitive comparison strip */}
+      {allWeekStats.length > 1 && (
+        <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5" aria-label="多周完课对比">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-slate-900">多周上课情况一览（共 {allWeekStats.length} 周）</h2>
+              <span className="text-xs text-slate-500">点击任意周次卡片聚焦该周，或点击右侧查看全部周次</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setWeekScopeMode('all')}
+                className={`px-2.5 py-1 text-xs font-semibold rounded-md border cursor-pointer ${
+                  weekScopeMode === 'all'
+                    ? 'bg-blue-600 text-white border-blue-600'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                全部周次汇总
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode((v) => (v === 'multiweek' ? 'table' : 'multiweek'))}
+                className={`px-2.5 py-1 text-xs font-semibold rounded-md border cursor-pointer ${
+                  viewMode === 'multiweek'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                {viewMode === 'multiweek' ? '返回明细表' : '展开多周矩阵'}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+            {allWeekStats.map((w) => {
+              const isSelected = weekScopeMode === 'single' && activeWeek === w.wk;
+              const isInScope = targetWeeks.includes(w.wk);
+              return (
+                <button
+                  key={w.wk}
+                  type="button"
+                  onClick={() => {
+                    if (isSelected) {
+                      setWeekScopeMode('all');
+                    } else {
+                      setSelectedWeek(w.wk);
+                      setWeekScopeMode('single');
+                    }
+                  }}
+                  className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
+                    isSelected
+                      ? 'bg-blue-50/70 border-blue-500 ring-1 ring-blue-500'
+                      : isInScope
+                        ? 'bg-slate-50/70 border-slate-200 hover:border-blue-300'
+                        : 'bg-white border-slate-200 opacity-60 hover:opacity-100'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1 text-xs">
+                    <span className="font-bold text-slate-900">{w.indexLabel}</span>
+                    <span className="font-mono font-bold text-blue-600 tabular-nums">{w.rate}%</span>
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-500 font-mono truncate">
+                    {w.shortLabel}
+                    {w.lessonHint ? ` · ${w.lessonHint}` : ''}
+                  </div>
+                  <div className="mt-2 h-1.5 w-full rounded-full bg-slate-200 overflow-hidden flex">
+                    {w.total > 0 && (
+                      <>
+                        <div className="bg-emerald-500 h-full" style={{ width: `${(w.done / w.total) * 100}%` }} />
+                        <div className="bg-amber-500 h-full" style={{ width: `${(w.part / w.total) * 100}%` }} />
+                        <div className="bg-rose-500 h-full" style={{ width: `${(w.abs / w.total) * 100}%` }} />
+                      </>
+                    )}
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between text-[10.5px] text-slate-500 tabular-nums">
+                    <span className="text-emerald-700 font-semibold">完 {w.done}</span>
+                    <span className="text-amber-700">未完 {w.part}</span>
+                    <span className="text-rose-700">缺 {w.abs}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Follow-up progress & Reason tags interactive bar */}
       <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
