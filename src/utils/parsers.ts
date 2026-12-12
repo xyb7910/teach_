@@ -43,13 +43,27 @@ export function isoDate(d: Date): string {
 }
 
 export function parseDateTime(v: unknown): Date | null {
-  if (v instanceof Date && !Number.isNaN(v.getTime())) return v;
+  if (v instanceof Date && !Number.isNaN(v.getTime())) {
+    // 修正 SheetJS cellDates 在东八区 LMT(+8:05:43) 导致的几十秒偏差（如 23:59:17 退回前一天）
+    const shifted = new Date(v.getTime() + 120 * 1000);
+    if (v.getHours() === 23 && v.getMinutes() >= 55 && shifted.getDate() !== v.getDate()) {
+      return new Date(shifted.getFullYear(), shifted.getMonth(), shifted.getDate(), 0, 0, 0);
+    }
+    return v;
+  }
   if (typeof v === 'number' && v > 20000 && v < 80000) {
-    // Excel serial date (convert to local calendar date to avoid UTC off-by-one)
-    const utcDays = Math.floor(v - 25569);
-    const utcDate = new Date(utcDays * 86400 * 1000);
+    // Excel 序列号：按日历年月日时分秒精确还原，完全不受浏览器时区与夏令时影响
+    const totalSeconds = Math.round((v - 25569) * 86400);
+    const utcDate = new Date(totalSeconds * 1000);
     if (Number.isNaN(utcDate.getTime())) return null;
-    return new Date(utcDate.getUTCFullYear(), utcDate.getUTCMonth(), utcDate.getUTCDate());
+    return new Date(
+      utcDate.getUTCFullYear(),
+      utcDate.getUTCMonth(),
+      utcDate.getUTCDate(),
+      utcDate.getUTCHours(),
+      utcDate.getUTCMinutes(),
+      utcDate.getUTCSeconds()
+    );
   }
   const s = String(v ?? '').trim();
   if (!s) return null;
@@ -78,7 +92,7 @@ export function toDateString(v: unknown): string {
 /**
  * Reads .xlsx/.xlsm/.xls/.csv safely, with automatic UTF-8 / GB18030 (GBK) detection for Chinese CSV files.
  */
-export async function readFileAsWorkbook(file: File, cellDates = true): Promise<XLSX.WorkBook> {
+export async function readFileAsWorkbook(file: File, cellDates = false): Promise<XLSX.WorkBook> {
   const lower = file.name.toLowerCase();
   const buf = await file.arrayBuffer();
   if (lower.endsWith('.csv') || lower.endsWith('.txt')) {
@@ -734,7 +748,7 @@ export async function parseCompletionFile(file: File): Promise<ParsedCompletionI
     };
   }
 
-  const wb = await readFileAsWorkbook(file, true);
+  const wb = await readFileAsWorkbook(file, false);
 
   // If this is a multi-sheet export from our own dashboard, prefer the single canonical course detail sheet
   const canonicalNames = ['完课原始课程明细', '中间数据', '课程明细', '完课跟进明细'];

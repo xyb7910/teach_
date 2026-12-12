@@ -87,6 +87,8 @@ export function ReminderCenter({ open, onClose, reminders, roster, draft, onOpen
   const [form, setForm] = useState<FormState>(() => emptyForm(Date.now()));
   const [showDone, setShowDone] = useState(false);
   const quickRef = useRef<HTMLInputElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
@@ -96,15 +98,17 @@ export function ReminderCenter({ open, onClose, reminders, roster, draft, onOpen
       setQuick(draft.studentName ? `明天 9:00 联系 ${draft.studentName} ` : '');
     }
     const id = window.setTimeout(() => quickRef.current?.focus(), 80);
+    return () => window.clearTimeout(id);
+  }, [open, draft]);
+
+  useEffect(() => {
+    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKey);
-    return () => {
-      window.clearTimeout(id);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [open, draft, onClose]);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
 
   const parsed = useMemo(() => parseReminderText(quick, roster, reminders.now), [quick, roster, reminders.now]);
 

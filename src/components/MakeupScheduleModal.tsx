@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BellRing, CalendarClock, Check, X } from 'lucide-react';
 import { TimePickerPanel } from './TimePickerPanel';
 
@@ -31,6 +31,8 @@ export function MakeupScheduleModal({ request, onClose, onConfirm }: Props) {
   const [leadMin, setLeadMin] = useState(10);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!request) return;
@@ -38,12 +40,16 @@ export function MakeupScheduleModal({ request, onClose, onConfirm }: Props) {
     setLeadMin(10);
     setNote('');
     setError('');
+  }, [request?.fKey, request?.studentId]);
+
+  useEffect(() => {
+    if (!request) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [request, onClose]);
+  }, [Boolean(request)]);
 
   if (!request) return null;
 
