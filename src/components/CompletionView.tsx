@@ -8,6 +8,7 @@ import {
   FileSpreadsheet,
   ImageDown,
   Kanban,
+  LayoutGrid,
   Pencil,
   Plus,
   RotateCcw,
@@ -28,6 +29,7 @@ import {
 } from '../types/dashboard';
 import type { DashboardStore } from '../hooks/useDashboardStore';
 import {
+  aggregateMultiWeekStudents,
   aggregateWeeklyStudents,
   dedupeCompletionRecords,
   escapeHtml,
@@ -98,6 +100,8 @@ export function CompletionView({
   onOpenRiskFormula,
 }: CompletionViewProps) {
   const [sourceFilter, setSourceFilter] = useState<string>('all');
+  const [weekScopeMode, setWeekScopeMode] = useState<'all' | 'recent4' | 'custom' | 'single'>('all');
+  const [customWeeks, setCustomWeeks] = useState<string[]>([]);
   const [selectedWeek, setSelectedWeek] = useState<string>('');
   const [classFilter, setClassFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | CourseStatus>('all');
@@ -107,7 +111,7 @@ export function CompletionView({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [onlyNeedFollow, setOnlyNeedFollow] = useState<boolean>(false);
   const [onlyFocused, setOnlyFocused] = useState<boolean>(false);
-  const [viewMode, setViewMode] = useState<'table' | 'kanban'>('table');
+  const [viewMode, setViewMode] = useState<'table' | 'kanban' | 'multiweek'>('table');
   const [newTagName, setNewTagName] = useState<string>('');
   const [addingTag, setAddingTag] = useState<boolean>(false);
   const [manageTagsOpen, setManageTagsOpen] = useState<boolean>(false);
@@ -162,19 +166,34 @@ export function CompletionView({
 
   const activeWeek = (selectedWeek && weeks.includes(selectedWeek) ? selectedWeek : weeks[weeks.length - 1]) || '';
 
+  const targetWeeks = useMemo(() => {
+    if (!weeks.length) return [];
+    if (weeks.length === 1 || weekScopeMode === 'single') {
+      return activeWeek ? [activeWeek] : [weeks[weeks.length - 1]];
+    }
+    if (weekScopeMode === 'recent4') return weeks.slice(-4);
+    if (weekScopeMode === 'custom') {
+      const valid = weeks.filter((w) => customWeeks.includes(w));
+      return valid.length ? valid : weeks;
+    }
+    return weeks;
+  }, [weeks, weekScopeMode, activeWeek, customWeeks]);
+
+  const isMultiWeekMode = targetWeeks.length > 1;
+
   const allWeekStudents = useMemo(
     () =>
-      activeWeek
-        ? aggregateWeeklyStudents(
+      targetWeeks.length
+        ? aggregateMultiWeekStudents(
             scopedRecords,
-            activeWeek,
+            targetWeeks,
             store.followUps,
             store.reasons,
             store.reasonTags,
             store.followMeta
           )
         : [],
-    [scopedRecords, activeWeek, store.followUps, store.reasons, store.reasonTags, store.followMeta]
+    [scopedRecords, targetWeeks, store.followUps, store.reasons, store.reasonTags, store.followMeta]
   );
 
   // Students scoped by class (for top visual charts & KPIs)
@@ -615,11 +634,15 @@ export function CompletionView({
           <span className="hero-eyebrow">COURSE COMPLETION ANALYTICS</span>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">课程完课分析</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-            <span>当前周次 {activeWeek ? weekRange(activeWeek).full : '—'}</span>
+            <span>
+              {isMultiWeekMode
+                ? `当前展示多周汇总：共 ${targetWeeks.length} 周（${weekRange(targetWeeks[0]).short} ~ ${weekRange(targetWeeks[targetWeeks.length - 1]).short}）`
+                : `当前周次 ${activeWeek ? weekRange(activeWeek).full : '—'}`}
+            </span>
             <span aria-hidden="true">·</span>
             <span>完课表在班学员 {store.anchoredRoster.length} 人</span>
             <span aria-hidden="true">·</span>
-            <span>本周记录 {classScopedStudents.length} 人</span>
+            <span>周期内记录 {classScopedStudents.length} 人</span>
             <span aria-hidden="true">·</span>
             <span>已锁定为 OJ 训练唯一统计名单</span>
           </div>
@@ -1077,18 +1100,40 @@ export function CompletionView({
           </select>
         )}
 
-        <select
-          value={activeWeek}
-          onChange={(e) => setSelectedWeek(e.target.value)}
-          aria-label="选择周次"
-          className="h-9 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:border-blue-500"
-        >
-          {weeks.map((wk) => (
-            <option key={wk} value={wk}>
-              周次 {weekRange(wk).full}
-            </option>
-          ))}
-        </select>
+        {weeks.length > 1 && (
+          <select
+            value={weekScopeMode}
+            onChange={(e) => {
+              const mode = e.target.value as 'all' | 'recent4' | 'custom' | 'single';
+              setWeekScopeMode(mode);
+              if (mode === 'custom' && customWeeks.length === 0) {
+                setCustomWeeks(weeks.slice(-4));
+              }
+            }}
+            aria-label="周次范围模式"
+            className="h-9 px-2.5 text-xs font-semibold bg-blue-50 border border-blue-200 rounded-lg text-blue-700 focus:outline-none focus:border-blue-500"
+          >
+            <option value="all">全部周次汇总（{weeks.length}周）</option>
+            {weeks.length > 4 && <option value="recent4">近 4 周汇总</option>}
+            <option value="custom">自定义多周勾选</option>
+            <option value="single">单周聚焦</option>
+          </select>
+        )}
+
+        {(weeks.length <= 1 || weekScopeMode === 'single') && (
+          <select
+            value={activeWeek}
+            onChange={(e) => setSelectedWeek(e.target.value)}
+            aria-label="选择周次"
+            className="h-9 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:border-blue-500"
+          >
+            {weeks.map((wk) => (
+              <option key={wk} value={wk}>
+                周次 {weekRange(wk).full}
+              </option>
+            ))}
+          </select>
+        )}
 
         <select
           value={classFilter}
@@ -1187,12 +1232,165 @@ export function CompletionView({
               <Kanban className="w-3.5 h-3.5" />
               跟进看板
             </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('multiweek')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                viewMode === 'multiweek' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              多周矩阵
+            </button>
           </div>
         </div>
       </section>
 
-      {/* Main Content: Table or Kanban */}
-      {viewMode === 'table' ? (
+      {weeks.length > 1 && weekScopeMode === 'custom' && (
+        <section className="no-print bg-white border border-blue-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="font-bold text-slate-700 mr-1">勾选要展示的周次：</span>
+          {weeks.map((wk) => {
+            const on = customWeeks.includes(wk);
+            return (
+              <button
+                key={wk}
+                type="button"
+                onClick={() =>
+                  setCustomWeeks((prev) =>
+                    prev.includes(wk) ? (prev.length > 1 ? prev.filter((x) => x !== wk) : prev) : [...prev, wk]
+                  )
+                }
+                className={`px-2.5 py-1 rounded-md border font-medium cursor-pointer ${
+                  on
+                    ? 'bg-blue-600 text-white border-blue-600'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                {weekRange(wk).short}
+              </button>
+            );
+          })}
+        </section>
+      )}
+
+      {/* Main Content: Table / Kanban / Multi-week Matrix */}
+      {viewMode === 'multiweek' ? (
+        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-4 py-2.5 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-slate-700">
+              多周课程完课对比矩阵（共 {targetWeeks.length} 周 · 点击任意周次方块直达该周学员详情）
+            </span>
+            <div className="flex flex-wrap items-center gap-3 text-slate-600">
+              <span className="inline-flex items-center gap-1">
+                <i className="w-2.5 h-2.5 rounded-xs bg-emerald-500 inline-block" /> 已完课
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <i className="w-2.5 h-2.5 rounded-xs bg-violet-500 inline-block" /> 已补课完成
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <i className="w-2.5 h-2.5 rounded-xs bg-amber-500 inline-block" /> 到课未完课
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <i className="w-2.5 h-2.5 rounded-xs bg-rose-500 inline-block" /> 未到课
+              </span>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 font-semibold text-slate-600">
+                  <th className="py-2.5 px-3 whitespace-nowrap sticky left-0 bg-slate-50 z-10">班级</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap sticky left-[70px] bg-slate-50 z-10">姓名</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap text-right">多周完课率</th>
+                  {targetWeeks.map((wk) => (
+                    <th key={wk} className="py-2.5 px-2 text-center whitespace-nowrap font-mono text-[11px]">
+                      {weekRange(wk).short}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredStudents.length === 0 ? (
+                  <tr>
+                    <td colSpan={3 + targetWeeks.length} className="py-12 text-center text-slate-500">
+                      暂无匹配学员
+                    </td>
+                  </tr>
+                ) : (
+                  filteredStudents.map((s) => {
+                    const weekMap = new Map(s.weekBreakdown.map((w) => [w.weekKey, w]));
+                    return (
+                      <tr key={s.key} className="hover:bg-slate-50/80">
+                        <td className="py-2 px-3 whitespace-nowrap font-medium text-slate-600 sticky left-0 bg-white">
+                          {s.class_id}
+                        </td>
+                        <td className="py-2 px-3 whitespace-nowrap font-bold text-slate-900 sticky left-[70px] bg-white">
+                          <button
+                            type="button"
+                            onClick={() => onOpenStudentDrawer(s.student_id, s.week_key)}
+                            className="hover:text-blue-600 cursor-pointer"
+                          >
+                            {s.student_name}
+                          </button>
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                          <span className="font-bold text-slate-900">
+                            {(s.weekly_completion_rate * 100).toFixed(0)}%
+                          </span>
+                          <span className="ml-1 text-[11px] text-slate-400">
+                            ({s.completed_courses}/{s.expected_courses})
+                          </span>
+                        </td>
+                        {targetWeeks.map((wk) => {
+                          const item = weekMap.get(wk);
+                          if (!item) {
+                            return (
+                              <td key={wk} className="py-2 px-2 text-center text-slate-300">
+                                —
+                              </td>
+                            );
+                          }
+                          const isMakeupDone = item.status !== '已完课' && item.followUpStatus === '已补课完成';
+                          const badgeCls =
+                            item.status === '已完课'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : isMakeupDone
+                                ? 'bg-violet-50 text-violet-700 border-violet-200'
+                                : item.status === '到课未完课'
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                  : 'bg-rose-50 text-rose-700 border-rose-200';
+                          const text =
+                            item.status === '已完课'
+                              ? '完课'
+                              : isMakeupDone
+                                ? '已补'
+                                : item.status === '到课未完课'
+                                  ? `${item.completed}/${item.expected}`
+                                  : '缺勤';
+                          return (
+                            <td key={wk} className="py-1.5 px-1.5 text-center">
+                              <button
+                                type="button"
+                                onClick={() => onOpenStudentDrawer(s.student_id, wk)}
+                                title={`${s.student_name} · ${item.shortLabel}：${item.status}（${item.completed}/${item.expected}节）${
+                                  item.missingCourses ? ` · 缺：${item.missingCourses}` : ''
+                                }`}
+                                className={`px-2 py-1 text-[11px] font-semibold rounded border cursor-pointer whitespace-nowrap ${badgeCls}`}
+                              >
+                                {text}
+                              </button>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : viewMode === 'table' ? (
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-4 py-2.5 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-medium text-slate-600">
@@ -1222,7 +1420,7 @@ export function CompletionView({
                   <th className="py-3 px-3 whitespace-nowrap">班级</th>
                   <th className="py-3 px-3 whitespace-nowrap">学生 ID</th>
                   <th className="py-3 px-3 whitespace-nowrap">姓名</th>
-                  <th className="py-3 px-3 whitespace-nowrap">本周状态</th>
+                  <th className="py-3 px-3 whitespace-nowrap">{isMultiWeekMode ? '周期状态 & 多周轨迹' : '本周状态'}</th>
                   <th className="py-3 px-3 whitespace-nowrap text-right">观看时长</th>
                   <th className="py-3 px-3 whitespace-nowrap">跟进状态</th>
                   <th className="py-3 px-3 whitespace-nowrap">大原因标签</th>
@@ -1280,7 +1478,7 @@ export function CompletionView({
                         <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">
                           <button
                             type="button"
-                            onClick={() => onOpenStudentDrawer(s.student_id, activeWeek)}
+                            onClick={() => onOpenStudentDrawer(s.student_id, s.week_key)}
                             className="hover:text-blue-600 transition-colors cursor-pointer text-left"
                           >
                             {s.student_name}
@@ -1290,12 +1488,43 @@ export function CompletionView({
                           )}
                         </td>
                         <td className="py-2.5 px-3 whitespace-nowrap">
-                          <span className={`inline-flex items-center gap-1.5 font-semibold ${stStyle.text}`}>
-                            <i className={`w-2 h-2 rounded-full ${stStyle.dot}`} />
-                            {s.weekly_status}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className={`inline-flex items-center gap-1.5 font-semibold ${stStyle.text}`}>
+                              <i className={`w-2 h-2 rounded-full ${stStyle.dot}`} />
+                              {s.weekly_status}
+                            </span>
+                            {isMultiWeekMode && (
+                              <span className="font-mono text-[11px] text-slate-500">
+                                ({s.completed_courses}/{s.expected_courses}节)
+                              </span>
+                            )}
+                          </div>
+                          {isMultiWeekMode && s.weekBreakdown.length > 0 && (
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {s.weekBreakdown.map((wb) => {
+                                const isMakeup = wb.status !== '已完课' && wb.followUpStatus === '已补课完成';
+                                const cls =
+                                  wb.status === '已完课'
+                                    ? 'bg-emerald-500'
+                                    : isMakeup
+                                      ? 'bg-violet-500'
+                                      : wb.status === '到课未完课'
+                                        ? 'bg-amber-500'
+                                        : 'bg-rose-500';
+                                return (
+                                  <button
+                                    key={wb.weekKey}
+                                    type="button"
+                                    onClick={() => onOpenStudentDrawer(s.student_id, wb.weekKey)}
+                                    title={`${wb.shortLabel}：${wb.status}（${wb.completed}/${wb.expected}节）`}
+                                    className={`w-3.5 h-2 rounded-[2px] ${cls} opacity-90 hover:opacity-100 cursor-pointer`}
+                                  />
+                                );
+                              })}
+                            </div>
+                          )}
                           {s.missing_parts && s.weekly_status !== '已完课' && (
-                            <div className="text-[11px] text-slate-500 truncate max-w-[150px]" title={s.missing_parts}>
+                            <div className="text-[11px] text-slate-500 truncate max-w-[170px]" title={s.missing_parts}>
                               缺：{s.missing_parts}
                             </div>
                           )}
@@ -1314,7 +1543,7 @@ export function CompletionView({
                                   studentId: s.student_id,
                                   studentName: s.student_name,
                                   classId: s.class_id,
-                                  weekKey: activeWeek,
+                                  weekKey: s.week_key,
                                   existingRemark: s.course_remark,
                                 });
                                 return;
@@ -1381,7 +1610,7 @@ export function CompletionView({
                         <td className="py-2.5 px-4 text-right whitespace-nowrap">
                           <button
                             type="button"
-                            onClick={() => onOpenStudentDrawer(s.student_id, activeWeek)}
+                            onClick={() => onOpenStudentDrawer(s.student_id, s.week_key)}
                             className="px-2.5 py-1 text-xs font-medium text-blue-600 hover:bg-white/80 rounded-md transition-colors cursor-pointer"
                           >
                             360°详情
@@ -1455,7 +1684,7 @@ export function CompletionView({
                             </button>
                             <button
                               type="button"
-                              onClick={() => onOpenStudentDrawer(s.student_id, activeWeek)}
+                              onClick={() => onOpenStudentDrawer(s.student_id, s.week_key)}
                               className="text-xs font-semibold text-slate-900 hover:text-blue-600 cursor-pointer truncate"
                             >
                               {s.student_name}
@@ -1496,7 +1725,7 @@ export function CompletionView({
                                   studentId: s.student_id,
                                   studentName: s.student_name,
                                   classId: s.class_id,
-                                  weekKey: activeWeek,
+                                  weekKey: s.week_key,
                                   existingRemark: s.course_remark,
                                 });
                                 return;
@@ -1513,7 +1742,7 @@ export function CompletionView({
                           </select>
                           <button
                             type="button"
-                            onClick={() => onOpenStudentDrawer(s.student_id, activeWeek)}
+                            onClick={() => onOpenStudentDrawer(s.student_id, s.week_key)}
                             className="text-[11px] font-medium text-blue-600 hover:underline cursor-pointer"
                           >
                             编辑备注

@@ -17,19 +17,17 @@ import {
   X,
 } from 'lucide-react';
 import type { ReminderStore } from '../hooks/useReminders';
+import { TimePickerPanel } from './TimePickerPanel';
 import {
   CATEGORY_META,
   REMINDER_TEMPLATES,
   WEEKDAY_CN,
-  atClock,
   dayLabel,
   describeRepeat,
   fmtClock,
-  fromLocalInput,
   guessCategory,
   parseReminderText,
   relativeText,
-  toLocalInput,
   type Reminder,
   type ReminderCategory,
   type ReminderRepeat,
@@ -56,7 +54,7 @@ interface Props {
 interface FormState {
   id?: string;
   title: string;
-  at: string;
+  at: number;
   repeat: ReminderRepeat;
   days: number[];
   leadMin: number;
@@ -73,7 +71,7 @@ function emptyForm(now: number, draft?: ReminderDraft | null): FormState {
   base.setMinutes(Math.ceil(base.getMinutes() / 5) * 5);
   return {
     title: draft?.title || '',
-    at: toLocalInput(base.getTime()),
+    at: base.getTime(),
     repeat: 'none',
     days: [new Date(now).getDay()],
     leadMin: 0,
@@ -153,7 +151,7 @@ export function ReminderCenter({ open, onClose, reminders, roster, draft, onOpen
   };
 
   const saveForm = () => {
-    const at = fromLocalInput(form.at);
+    const at = form.at;
     if (!form.title.trim()) {
       showToast('请填写提醒内容');
       return;
@@ -193,7 +191,7 @@ export function ReminderCenter({ open, onClose, reminders, roster, draft, onOpen
     setForm({
       id: r.id,
       title: r.title,
-      at: toLocalInput(r.at),
+      at: r.at,
       repeat: r.repeat,
       days: r.days && r.days.length ? r.days : [new Date(r.at).getDay()],
       leadMin: r.leadMin,
@@ -203,8 +201,6 @@ export function ReminderCenter({ open, onClose, reminders, roster, draft, onOpen
     });
     setFormOpen(true);
   };
-
-  const setAtQuick = (t: number) => setForm((f) => ({ ...f, at: toLocalInput(t) }));
 
   const perm = reminders.permission;
 
@@ -410,40 +406,10 @@ export function ReminderCenter({ open, onClose, reminders, roster, draft, onOpen
                   placeholder="提醒内容，例如：联系未完课学员家长"
                   className="w-full px-3 py-2 text-[12.5px] bg-slate-50 border border-slate-300 rounded-lg outline-none focus:border-blue-500 focus:bg-white focus:ring-3 focus:ring-blue-100"
                 />
-                <div>
-                  <input
-                    type="datetime-local"
-                    value={form.at}
-                    onChange={(e) => setForm((f) => ({ ...f, at: e.target.value }))}
-                    className="w-full px-3 py-2 text-[12.5px] bg-slate-50 border border-slate-300 rounded-lg outline-none focus:border-blue-500 focus:bg-white"
-                  />
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {[
-                      { l: '+15 分钟', t: () => Date.now() + 15 * MIN },
-                      { l: '+1 小时', t: () => Date.now() + 60 * MIN },
-                      { l: '今晚 19:00', t: () => atClock(Date.now(), 19, 0) },
-                      { l: '今晚 21:00', t: () => atClock(Date.now(), 21, 0) },
-                      {
-                        l: '明早 9:00',
-                        t: () => {
-                          const d = new Date();
-                          d.setDate(d.getDate() + 1);
-                          d.setHours(9, 0, 0, 0);
-                          return d.getTime();
-                        },
-                      },
-                    ].map((p) => (
-                      <button
-                        key={p.l}
-                        type="button"
-                        onClick={() => setAtQuick(p.t())}
-                        className="px-2 py-1 text-[10.5px] font-bold text-slate-600 bg-slate-100 hover:bg-blue-50 hover:text-blue-600 rounded-md cursor-pointer"
-                      >
-                        {p.l}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <TimePickerPanel
+                  value={form.at}
+                  onChange={(ts) => setForm((f) => ({ ...f, at: ts }))}
+                />
                 <div className="grid grid-cols-2 gap-2">
                   <label className="text-[11px] font-bold text-slate-500">
                     重复

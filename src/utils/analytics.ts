@@ -182,6 +182,186 @@ export function aggregateWeeklyStudents(
   );
 }
 
+export interface WeekTrajectoryItem {
+  weekKey: string;
+  shortLabel: string;
+  status: CourseStatus;
+  followUpStatus: FollowUpStatus;
+  completed: number;
+  expected: number;
+  missingCourses: string;
+  missingParts: string;
+}
+
+export interface MultiWeekStudentSummary extends CourseStudentWeekSummary {
+  weekBreakdown: WeekTrajectoryItem[];
+  activeWeekCount: number;
+}
+
+/**
+ * 聚合任意多周（全部周次 / 近N周 / 自定义多周）的学员完课数据与逐周轨迹
+ */
+export function aggregateMultiWeekStudents(
+  records: CompletionRecord[],
+  weekKeys: string[],
+  followUps: Record<string, FollowUpStatus>,
+  reasons: Record<string, string>,
+  reasonTags: Record<string, string[]>,
+  followMeta: Record<string, string>
+): MultiWeekStudentSummary[] {
+  if (!weekKeys.length) return [];
+  const weekSet = new Set(weekKeys);
+  const scoped = records.filter((r) => weekSet.has(mondayKey(r.scheduled_date)));
+  const byStudent = new Map<string, CompletionRecord[]>();
+  for (const r of scoped) {
+    const k = `${r.class_id}|${r.student_id}`;
+    if (!byStudent.has(k)) byStudent.set(k, []);
+    byStudent.get(k)!.push(r);
+  }
+
+  const out: MultiWeekStudentSummary[] = [];
+  byStudent.forEach((rows) => {
+    const first = rows[0];
+    const weekBreakdown: WeekTrajectoryItem[] = [];
+    let focusWeekKey = weekKeys[weekKeys.length - 1];
+    let lastIncompleteWeek: string | null = null;
+    let lastUnresolvedWeek: string | null = null;
+
+    weekKeys.forEach((wk) => {
+      const wRows = rows.filter((r) => mondayKey(r.scheduled_date) === wk);
+      if (!wRows.length) return;
+      const expectedW = wRows.length;
+      const completedW = wRows.filter((r) => r.course_status === '已完课').length;
+      const attendedW = wRows.filter((r) => r.course_status !== '未到课').length;
+      let statusW: CourseStatus = '未到课';
+      if (completedW === expectedW && expectedW > 0) statusW = '已完课';
+      else if (attendedW > 0) statusW = '到课未完课';
+
+      const fKey = followKey(first.class_id, first.student_id, wk);
+      const fuW = resolveFollowUpStatus(statusW, followUps[fKey]);
+      if (statusW !== '已完课') {
+        lastIncompleteWeek = wk;
+        if (fuW !== '已补课完成') {
+          lastUnresolvedWeek = wk;
+        }
+      }
+
+      weekBreakdown.push({
+        weekKey: wk,
+        shortLabel: weekRange(wk).short,
+        status: statusW,
+        followUpStatus: fuW,
+        completed: completedW,
+        expected: expectedW,
+        missingCourses: wRows
+          .filter((r) => r.course_status !== '已完课')
+          .map((r) => r.course_name)
+          .join('、'),
+        missingParts: Array.from(
+          new Set(
+            wRows
+              .map((r) => r.missing_parts)
+              .filter(Boolean)
+              .flatMap((s) => s.split('、'))
+          )
+        ).join('、'),
+      });
+    });
+
+    if (lastUnresolvedWeek) focusWeekKey = lastUnresolvedWeek;
+    else if (lastIncompleteWeek) focusWeekKey = lastIncompleteWeek;
+    else if (weekBreakdown.length) focusWeekKey = weekBreakdown[weekBreakdown.length - 1].weekKey;
+
+    const expected = rows.length;
+    const completed = rows.filter((r) => r.course_status === '已完课').length;
+    const attended = rows.filter((r) => r.course_status !== '未到课').length;
+
+    // 多周综合状态：如果所有周均为已完课 -> 已完课；只要有一周到课 -> 到课未完课；否则未到课
+    let multiStatus: CourseStatus = '未到课';
+    if (completed === expected && expected > 0) multiStatus = '已完课';
+    else if (attended > 0) multiStatus = '到课未完课';
+
+    const key = followKey(first.class_id, first.student_id, focusWeekKey);
+    const allIncompleteWeeksResolved =
+      weekBreakdown.every((w) => w.status === '已完课' || w.followUpStatus === '已补课完成');
+    const resolvedFollowUp: FollowUpStatus =
+      multiStatus === '已完课'
+        ? '无需跟进'
+        : allIncompleteWeeksResolved
+          ? '已补课完成'
+          : resolveFollowUpStatus(
+              weekBreakdown.find((w) => w.weekKey === focusWeekKey)?.status || multiStatus,
+              followUps[key]
+            );
+
+    const missingCourses = rows
+      .filter((r) => r.course_status !== '已完课')
+      .map((r) => `${mondayKey(r.scheduled_date).slice(5)} ${r.course_name}`)
+      .join('、');
+    const missingParts = Array.from(
+      new Set(
+        rows
+          .map((r) => r.missing_parts)
+          .filter(Boolean)
+          .flatMap((s) => s.split('、'))
+      )
+    ).join('、');
+    const evidence = Array.from(new Set(rows.map((r) => r.attendance_evidence).filter(Boolean))).join('；');
+    const incompleteReasonText = Array.from(
+      new Set(rows.map((r) => r.incomplete_reason).filter((x): x is string => Boolean(x)))
+    ).join('；');
+
+    const mergedTags = Array.from(
+      new Set(
+        weekBreakdown.flatMap((w) => reasonTags[followKey(first.class_id, first.student_id, w.weekKey)] || [])
+      )
+    );
+    const mergedRemark =
+      reasons[key] ||
+      weekBreakdown
+        .map((w) => reasons[followKey(first.class_id, first.student_id, w.weekKey)])
+        .filter(Boolean)
+        .slice(-1)[0] ||
+      '';
+
+    out.push({
+      key,
+      week_key: focusWeekKey,
+      class_id: first.class_id,
+      student_id: first.student_id,
+      student_name: first.student_name,
+      weekly_status: multiStatus,
+      expected_courses: expected,
+      completed_courses: completed,
+      attended_courses: attended,
+      weekly_completion_rate: expected > 0 ? completed / expected : 0,
+      overall_completion_rate: first.overall_completion_rate || (expected > 0 ? completed / expected : 0),
+      missing_courses: missingCourses,
+      missing_parts: missingParts,
+      attendance_evidence: evidence,
+      incomplete_reason_text: incompleteReasonText,
+      live_minutes: rows.reduce((a, r) => a + (r.live_minutes || 0), 0),
+      recorded_minutes: rows.reduce((a, r) => a + (r.recorded_minutes || 0), 0),
+      total_watch_minutes: rows.reduce((a, r) => a + (r.total_watch_minutes || 0), 0),
+      follow_up_status: resolvedFollowUp,
+      reason_tags: mergedTags,
+      course_remark: mergedRemark,
+      updated_at: followMeta[key] || '',
+      rows,
+      weekBreakdown,
+      activeWeekCount: weekBreakdown.length,
+    });
+  });
+
+  const statusOrder: Record<CourseStatus, number> = { 未到课: 0, 到课未完课: 1, 已完课: 2 };
+  return out.sort(
+    (a, b) =>
+      statusOrder[a.weekly_status] - statusOrder[b.weekly_status] ||
+      a.class_id.localeCompare(b.class_id, 'zh-CN', { numeric: true }) ||
+      a.student_id.localeCompare(b.student_id, 'zh-CN', { numeric: true })
+  );
+}
+
 /**
  * STRICT ANCHOR RULE: Builds unique student roster strictly from completion table IDs.
  * Every OJ metric, chart, and matrix only counts students in this roster.
