@@ -93,6 +93,80 @@ const FOLLOW_UP_SELECT_TONES: Record<FollowUpStatus, string> = {
   无需跟进: 'bg-emerald-50/80 border-emerald-200 text-emerald-700 font-medium',
 };
 
+type TableColId =
+  | 'focus'
+  | 'risk'
+  | 'class_id'
+  | 'student_id'
+  | 'student_name'
+  | 'status'
+  | 'overall_rate'
+  | 'missing_parts'
+  | 'watch_minutes'
+  | 'live_recorded'
+  | 'evidence'
+  | 'follow_up'
+  | 'reason_tags'
+  | 'remark'
+  | 'actions';
+
+interface TableColDef {
+  id: TableColId;
+  label: string;
+  defaultVisible: boolean;
+  thClass?: string;
+}
+
+const TABLE_COLUMNS_DEF: TableColDef[] = [
+  { id: 'focus', label: '关注', defaultVisible: true, thClass: 'w-10 text-center' },
+  { id: 'risk', label: '综合风险', defaultVisible: true },
+  { id: 'class_id', label: '班级', defaultVisible: true },
+  { id: 'student_id', label: '学生 ID', defaultVisible: true },
+  { id: 'student_name', label: '姓名', defaultVisible: true },
+  { id: 'status', label: '完课状态', defaultVisible: true },
+  { id: 'overall_rate', label: '总体完课率', defaultVisible: false, thClass: 'text-right' },
+  { id: 'missing_parts', label: '缺失环节 / 课程', defaultVisible: false },
+  { id: 'watch_minutes', label: '观看时长', defaultVisible: true, thClass: 'text-right' },
+  { id: 'live_recorded', label: '直播 / 录播', defaultVisible: false, thClass: 'text-right' },
+  { id: 'evidence', label: '到课判定证据', defaultVisible: false },
+  { id: 'follow_up', label: '跟进状态', defaultVisible: true },
+  { id: 'reason_tags', label: '大原因标签', defaultVisible: true },
+  { id: 'remark', label: '完课备注（自动保存）', defaultVisible: true, thClass: 'min-w-[220px]' },
+  { id: 'actions', label: '操作', defaultVisible: true, thClass: 'text-right' },
+];
+
+const TABLE_COLS_STORAGE_KEY = 'completion_table_cols_v1';
+
+interface SavedTableCol {
+  id: TableColId;
+  visible: boolean;
+}
+
+function loadSavedTableCols(): SavedTableCol[] {
+  const defaults = TABLE_COLUMNS_DEF.map((c) => ({ id: c.id, visible: c.defaultVisible }));
+  try {
+    const raw = localStorage.getItem(TABLE_COLS_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as SavedTableCol[];
+    if (!Array.isArray(parsed)) return defaults;
+    const validIds = new Set(TABLE_COLUMNS_DEF.map((c) => c.id));
+    const seen = new Set<TableColId>();
+    const merged: SavedTableCol[] = [];
+    for (const item of parsed) {
+      if (item && validIds.has(item.id) && !seen.has(item.id)) {
+        seen.add(item.id);
+        merged.push({ id: item.id, visible: Boolean(item.visible) });
+      }
+    }
+    for (const def of defaults) {
+      if (!seen.has(def.id)) merged.push(def);
+    }
+    return merged.some((c) => c.visible) ? merged : defaults;
+  } catch {
+    return defaults;
+  }
+}
+
 export function CompletionView({
   store,
   onOpenStudentDrawer,
@@ -114,6 +188,51 @@ export function CompletionView({
   const [onlyFocused, setOnlyFocused] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<'table' | 'kanban' | 'multiweek'>('table');
   const [denseTable, setDenseTable] = useState<boolean>(false);
+  const [colConfigOpen, setColConfigOpen] = useState<boolean>(false);
+  const [tableCols, setTableCols] = useState<SavedTableCol[]>(() => loadSavedTableCols());
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(TABLE_COLS_STORAGE_KEY, JSON.stringify(tableCols));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [tableCols]);
+
+  const visibleTableCols = useMemo(() => {
+    const defMap = new Map(TABLE_COLUMNS_DEF.map((d) => [d.id, d]));
+    return tableCols
+      .filter((c) => c.visible)
+      .map((c) => defMap.get(c.id)!)
+      .filter(Boolean);
+  }, [tableCols]);
+
+  const toggleTableCol = (id: TableColId) => {
+    setTableCols((prev) => {
+      const visibleCount = prev.filter((c) => c.visible).length;
+      const target = prev.find((c) => c.id === id);
+      if (target?.visible && visibleCount <= 1) return prev;
+      return prev.map((c) => (c.id === id ? { ...c, visible: !c.visible } : c));
+    });
+  };
+
+  const moveTableCol = (id: TableColId, dir: -1 | 1) => {
+    setTableCols((prev) => {
+      const idx = prev.findIndex((c) => c.id === id);
+      const nextIdx = idx + dir;
+      if (idx < 0 || nextIdx < 0 || nextIdx >= prev.length) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(idx, 1);
+      copy.splice(nextIdx, 0, item);
+      return copy;
+    });
+  };
+
+  const resetTableCols = () =>
+    setTableCols(TABLE_COLUMNS_DEF.map((c) => ({ id: c.id, visible: c.defaultVisible })));
+
+  const showAllTableCols = () =>
+    setTableCols((prev) => prev.map((c) => ({ ...c, visible: true })));
   const [newTagName, setNewTagName] = useState<string>('');
   const [addingTag, setAddingTag] = useState<boolean>(false);
   const [manageTagsOpen, setManageTagsOpen] = useState<boolean>(false);
@@ -1493,18 +1612,33 @@ export function CompletionView({
             显示 <strong className="text-slate-900 font-mono">{filteredStudents.length}</strong> / {allWeekStudents.length} 人
           </span>
           {viewMode === 'table' && (
-            <button
-              type="button"
-              onClick={() => setDenseTable((v) => !v)}
-              className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
-                denseTable
-                  ? 'bg-blue-50 text-blue-700 border-blue-200'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-              }`}
-              title="切换表格行高密度"
-            >
-              {denseTable ? '紧凑视图' : '舒适视图'}
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setColConfigOpen((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                  colConfigOpen
+                    ? 'bg-blue-600 text-white border-blue-600'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                }`}
+                title="自定义明细表显示字段与列顺序"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                字段自定义 ({visibleTableCols.length}/{TABLE_COLUMNS_DEF.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setDenseTable((v) => !v)}
+                className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                  denseTable
+                    ? 'bg-blue-50 text-blue-700 border-blue-200'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                }`}
+                title="切换表格行高密度"
+              >
+                {denseTable ? '紧凑视图' : '舒适视图'}
+              </button>
+            </>
           )}
           <div className="flex items-center p-0.5 bg-slate-100 rounded-lg">
             <button
@@ -1687,6 +1821,83 @@ export function CompletionView({
         </section>
       ) : viewMode === 'table' ? (
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          {colConfigOpen && (
+            <div className="px-4 py-3 bg-blue-50/50 border-b border-blue-200/80 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-slate-800">明细表字段自定义</span>
+                  <span className="text-slate-500">勾选控制显示/隐藏，点击 ← → 调整列顺序（自动保存）</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={showAllTableCols}
+                    className="px-2.5 py-1 text-xs font-medium text-blue-700 bg-white border border-blue-200 hover:bg-blue-50 rounded-md cursor-pointer"
+                  >
+                    全部显示
+                  </button>
+                  <button
+                    type="button"
+                    onClick={resetTableCols}
+                    className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-md cursor-pointer"
+                  >
+                    恢复默认
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setColConfigOpen(false)}
+                    className="px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                  >
+                    收起
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {tableCols.map((item, idx) => {
+                  const def = TABLE_COLUMNS_DEF.find((d) => d.id === item.id);
+                  if (!def) return null;
+                  return (
+                    <div
+                      key={item.id}
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-xs ${
+                        item.visible
+                          ? 'bg-white border-blue-200 text-slate-800 shadow-2xs'
+                          : 'bg-slate-100/80 border-slate-200 text-slate-400'
+                      }`}
+                    >
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={item.visible}
+                          onChange={() => toggleTableCol(item.id)}
+                          className="accent-blue-600 cursor-pointer"
+                        />
+                        <span className="font-medium">{def.label}</span>
+                      </label>
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => moveTableCol(item.id, -1)}
+                        title="左移一列"
+                        className="ml-1 px-1 text-[11px] text-slate-400 hover:text-blue-600 disabled:opacity-30 cursor-pointer"
+                      >
+                        ←
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === tableCols.length - 1}
+                        onClick={() => moveTableCol(item.id, 1)}
+                        title="右移一列"
+                        className="px-1 text-[11px] text-slate-400 hover:text-blue-600 disabled:opacity-30 cursor-pointer"
+                      >
+                        →
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <div className="px-4 py-2.5 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-medium text-slate-600">
               默认按 ★ 重点关注 → 综合风险等级（完课 + OJ）由高到低优先展示
@@ -1710,23 +1921,21 @@ export function CompletionView({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
-                  <th className="py-3 px-3 w-10 text-center whitespace-nowrap">关注</th>
-                  <th className="py-3 px-3 whitespace-nowrap">综合风险</th>
-                  <th className="py-3 px-3 whitespace-nowrap">班级</th>
-                  <th className="py-3 px-3 whitespace-nowrap">学生 ID</th>
-                  <th className="py-3 px-3 whitespace-nowrap">姓名</th>
-                  <th className="py-3 px-3 whitespace-nowrap">{isMultiWeekMode ? '周期状态 & 多周轨迹' : '本周状态'}</th>
-                  <th className="py-3 px-3 whitespace-nowrap text-right">观看时长</th>
-                  <th className="py-3 px-3 whitespace-nowrap">跟进状态</th>
-                  <th className="py-3 px-3 whitespace-nowrap">大原因标签</th>
-                  <th className="py-3 px-3 whitespace-nowrap min-w-[220px]">完课备注（自动保存）</th>
-                  <th className="py-3 px-3 whitespace-nowrap text-right">操作</th>
+                  {visibleTableCols.map((col) => (
+                    <th key={col.id} className={`py-3 px-3 whitespace-nowrap ${col.thClass || ''}`}>
+                      {col.id === 'status'
+                        ? isMultiWeekMode
+                          ? '周期状态 & 多周轨迹'
+                          : '本周状态'
+                        : col.label}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody className={`divide-y divide-slate-200/70 text-xs ${denseTable ? '[&_td]:!py-1.5' : ''}`}>
                 {filteredStudents.length === 0 ? (
                   <tr>
-                    <td colSpan={11} className="py-12 text-center text-slate-500">
+                    <td colSpan={visibleTableCols.length} className="py-12 text-center text-slate-500">
                       当前筛选条件下无匹配学员，可尝试点击“重置”查看全部记录。
                     </td>
                   </tr>
@@ -1737,208 +1946,276 @@ export function CompletionView({
                     const riskInfo = studentRiskMap.get(s.key);
                     const isFocused = Boolean(riskInfo?.focused);
                     const riskMeta = riskInfo ? RISK_META[riskInfo.risk_level] : RISK_META['低风险'];
-                    return (
-                      <tr key={s.key} className={`${stStyle.row} transition-colors`}>
-                        <td className="py-2.5 px-3 text-center">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              store.updateStudentOjNote(s.student_id, { focused: !isFocused })
-                            }
-                            title={isFocused ? '取消重点关注（取消置顶）' : '标记重点关注（置顶最高优先级）'}
-                            className="p-1 text-slate-400 hover:text-amber-500 cursor-pointer"
-                          >
-                            <Star
-                              className={`w-4 h-4 ${
-                                isFocused ? 'fill-amber-400 text-amber-500' : ''
-                              }`}
-                            />
-                          </button>
-                        </td>
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded border font-mono tabular-nums ${riskMeta.badge}`}
-                            title={riskInfo?.risk_reasons.join(' · ') || ''}
-                          >
-                            <i className={`w-1.5 h-1.5 rounded-full ${riskMeta.dot}`} />
-                            {riskMeta.label} {riskInfo?.risk_score ?? 0}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3 font-medium text-slate-700 whitespace-nowrap">
-                          {s.class_id}
-                        </td>
-                        <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600 whitespace-nowrap">
-                          {s.student_id}
-                        </td>
-                        <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => onOpenStudentDrawer(s.student_id, s.week_key)}
-                            className="hover:text-blue-600 transition-colors cursor-pointer text-left"
-                          >
-                            {s.student_name}
-                          </button>
-                          {hasOjNote && (
-                            <span className="ml-1.5 text-[11px] font-normal text-blue-600">· 有OJ备注</span>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <div className="flex items-center gap-2">
-                            <span className={`inline-flex items-center gap-1.5 font-semibold ${stStyle.text}`}>
-                              <i className={`w-2 h-2 rounded-full ${stStyle.dot}`} />
-                              {s.weekly_status}
-                            </span>
-                            {isMultiWeekMode && (
-                              <span className="font-mono text-[11px] text-slate-500">
-                                ({s.completed_courses}/{s.expected_courses}节)
-                              </span>
-                            )}
-                          </div>
-                          {isMultiWeekMode && s.weekBreakdown.length > 0 && (
-                            <div className="mt-1.5 flex flex-wrap gap-1 max-w-[260px]">
-                              {s.weekBreakdown.map((wb) => {
-                                const isMakeup = wb.status !== '已完课' && wb.followUpStatus === '已补课完成';
-                                const cls =
-                                  wb.status === '已完课'
-                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                    : isMakeup
-                                      ? 'bg-violet-50 text-violet-700 border-violet-200'
-                                      : wb.status === '到课未完课'
-                                        ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                        : 'bg-rose-50 text-rose-700 border-rose-200';
-                                const shortStatus =
-                                  wb.status === '已完课'
-                                    ? '完课'
-                                    : isMakeup
-                                      ? '已补'
-                                      : wb.status === '到课未完课'
-                                        ? `${wb.completed}/${wb.expected}`
-                                        : '缺勤';
-                                return (
-                                  <button
-                                    key={wb.weekKey}
-                                    type="button"
-                                    onClick={() => onOpenStudentDrawer(s.student_id, wb.weekKey)}
-                                    title={`${wb.shortLabel}：${wb.status}（${wb.completed}/${wb.expected}节）${wb.missingCourses ? ` · 缺：${wb.missingCourses}` : ''}`}
-                                    className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border ${cls} hover:opacity-85 cursor-pointer`}
-                                  >
-                                    {wb.weekKey.slice(5).replace('-', '/')} {shortStatus}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
-                          {s.missing_parts && s.weekly_status !== '已完课' && (
-                            <div className="text-[11px] text-slate-500 truncate max-w-[170px]" title={s.missing_parts}>
-                              缺：{s.missing_parts}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                          {s.total_watch_minutes} min
-                        </td>
-                        <td className="py-2.5 px-4 whitespace-nowrap">
-                          <select
-                            value={s.follow_up_status}
-                            onChange={(e) => {
-                              const next = e.target.value as FollowUpStatus;
-                              if (next === '已安排补课' && s.follow_up_status !== '已安排补课') {
-                                onRequestMakeupSchedule({
-                                  fKey: s.key,
-                                  studentId: s.student_id,
-                                  studentName: s.student_name,
-                                  classId: s.class_id,
-                                  weekKey: s.week_key,
-                                  existingRemark: s.course_remark,
-                                });
-                                return;
-                              }
-                              store.setCourseFollowUp(s.key, next);
-                            }}
-                            aria-label={`${s.student_name} 跟进状态`}
-                            className={`h-8 px-2 text-xs border rounded-md focus:outline-none focus:border-blue-500 ${
-                              FOLLOW_UP_SELECT_TONES[s.follow_up_status]
-                            }`}
-                          >
-                            {FOLLOW_UP_DEFS.map((f) => (
-                              <option key={f.name} value={f.name}>
-                                {f.name}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="py-2.5 px-4">
-                          <div className="flex flex-wrap items-center gap-1 max-w-[220px]">
-                            {store.pinnedStudentReasons[s.student_id]?.enabled && (
-                              <span
-                                title="已开启长期固定原因保留（跨周自动继承）"
-                                className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-bold rounded bg-blue-50 text-blue-700 border border-blue-200"
+
+                    const renderCell = (colId: TableColId) => {
+                      switch (colId) {
+                        case 'focus':
+                          return (
+                            <td key={colId} className="py-2.5 px-3 text-center">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  store.updateStudentOjNote(s.student_id, { focused: !isFocused })
+                                }
+                                title={isFocused ? '取消重点关注（取消置顶）' : '标记重点关注（置顶最高优先级）'}
+                                className="p-1 text-slate-400 hover:text-amber-500 cursor-pointer"
                               >
-                                固定保留
+                                <Star
+                                  className={`w-4 h-4 ${
+                                    isFocused ? 'fill-amber-400 text-amber-500' : ''
+                                  }`}
+                                />
+                              </button>
+                            </td>
+                          );
+                        case 'risk':
+                          return (
+                            <td key={colId} className="py-2.5 px-3 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded border font-mono tabular-nums ${riskMeta.badge}`}
+                                title={riskInfo?.risk_reasons.join(' · ') || ''}
+                              >
+                                <i className={`w-1.5 h-1.5 rounded-full ${riskMeta.dot}`} />
+                                {riskMeta.label} {riskInfo?.risk_score ?? 0}
                               </span>
-                            )}
-                            {s.reason_tags.length > 0 ? (
-                              s.reason_tags.map((tag) => (
-                                <button
-                                  key={tag}
-                                  type="button"
-                                  onClick={() => {
-                                    const pin = store.pinnedStudentReasons[s.student_id];
-                                    if (pin?.enabled && pin.tags.includes(tag)) {
-                                      store.updateStudentPinnedReason(s.student_id, {
-                                        tags: pin.tags.filter((x) => x !== tag),
-                                      });
-                                    }
-                                    if ((store.reasonTags[s.key] || []).includes(tag)) {
-                                      store.toggleCourseReasonTag(s.key, tag);
-                                    }
-                                  }}
-                                  title="点击移除该原因标签"
-                                  className="text-[11px] font-medium text-slate-700 hover:text-rose-600 bg-white/90 border border-slate-200/80 px-1.5 py-0.5 rounded cursor-pointer"
-                                >
-                                  {tag} ×
-                                </button>
-                              ))
-                            ) : (
-                              <span className="text-slate-400">—</span>
-                            )}
-                            <select
-                              value=""
-                              onChange={(e) => {
-                                if (e.target.value) store.toggleCourseReasonTag(s.key, e.target.value);
-                              }}
-                              aria-label="添加原因标签"
-                              className="h-6 px-1 text-[11px] text-blue-600 bg-white/70 border border-dashed border-slate-300 rounded hover:border-blue-400 cursor-pointer"
-                            >
-                              <option value="">+ 标签</option>
-                              {store.allReasonTags
-                                .filter((t) => !s.reason_tags.includes(t.name))
-                                .map((t) => (
-                                  <option key={t.name} value={t.name}>
-                                    {t.name}
+                            </td>
+                          );
+                        case 'class_id':
+                          return (
+                            <td key={colId} className="py-2.5 px-3 font-medium text-slate-700 whitespace-nowrap">
+                              {s.class_id}
+                            </td>
+                          );
+                        case 'student_id':
+                          return (
+                            <td key={colId} className="py-2.5 px-3 font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                              {s.student_id}
+                            </td>
+                          );
+                        case 'student_name':
+                          return (
+                            <td key={colId} className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => onOpenStudentDrawer(s.student_id, s.week_key)}
+                                className="hover:text-blue-600 transition-colors cursor-pointer text-left"
+                              >
+                                {s.student_name}
+                              </button>
+                              {hasOjNote && (
+                                <span className="ml-1.5 text-[11px] font-normal text-blue-600">· 有OJ备注</span>
+                              )}
+                            </td>
+                          );
+                        case 'status':
+                          return (
+                            <td key={colId} className="py-2.5 px-3 whitespace-nowrap">
+                              <div className="flex items-center gap-2">
+                                <span className={`inline-flex items-center gap-1.5 font-semibold ${stStyle.text}`}>
+                                  <i className={`w-2 h-2 rounded-full ${stStyle.dot}`} />
+                                  {s.weekly_status}
+                                </span>
+                                {isMultiWeekMode && (
+                                  <span className="font-mono text-[11px] text-slate-500">
+                                    ({s.completed_courses}/{s.expected_courses}节)
+                                  </span>
+                                )}
+                              </div>
+                              {isMultiWeekMode && s.weekBreakdown.length > 0 && (
+                                <div className="mt-1.5 flex flex-wrap gap-1 max-w-[260px]">
+                                  {s.weekBreakdown.map((wb) => {
+                                    const isMakeup = wb.status !== '已完课' && wb.followUpStatus === '已补课完成';
+                                    const cls =
+                                      wb.status === '已完课'
+                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                        : isMakeup
+                                          ? 'bg-violet-50 text-violet-700 border-violet-200'
+                                          : wb.status === '到课未完课'
+                                            ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                            : 'bg-rose-50 text-rose-700 border-rose-200';
+                                    const shortStatus =
+                                      wb.status === '已完课'
+                                        ? '完课'
+                                        : isMakeup
+                                          ? '已补'
+                                          : wb.status === '到课未完课'
+                                            ? `${wb.completed}/${wb.expected}`
+                                            : '缺勤';
+                                    return (
+                                      <button
+                                        key={wb.weekKey}
+                                        type="button"
+                                        onClick={() => onOpenStudentDrawer(s.student_id, wb.weekKey)}
+                                        title={`${wb.shortLabel}：${wb.status}（${wb.completed}/${wb.expected}节）${wb.missingCourses ? ` · 缺：${wb.missingCourses}` : ''}`}
+                                        className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border ${cls} hover:opacity-85 cursor-pointer`}
+                                      >
+                                        {wb.weekKey.slice(5).replace('-', '/')} {shortStatus}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                              {s.missing_parts && s.weekly_status !== '已完课' && (
+                                <div className="text-[11px] text-slate-500 truncate max-w-[170px]" title={s.missing_parts}>
+                                  缺：{s.missing_parts}
+                                </div>
+                              )}
+                            </td>
+                          );
+                        case 'overall_rate':
+                          return (
+                            <td key={colId} className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                              {s.overall_completion_rate ? `${s.overall_completion_rate.toFixed(1)}%` : '—'}
+                            </td>
+                          );
+                        case 'missing_parts':
+                          return (
+                            <td key={colId} className="py-2.5 px-3 text-slate-600 max-w-[200px]">
+                              <div className="truncate" title={s.missing_parts || s.missing_courses || ''}>
+                                {s.missing_parts || s.missing_courses || '—'}
+                              </div>
+                            </td>
+                          );
+                        case 'watch_minutes':
+                          return (
+                            <td key={colId} className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                              {s.total_watch_minutes} min
+                            </td>
+                          );
+                        case 'live_recorded':
+                          return (
+                            <td key={colId} className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                              直播 {s.live_minutes}m / 录播 {s.recorded_minutes}m
+                            </td>
+                          );
+                        case 'evidence':
+                          return (
+                            <td key={colId} className="py-2.5 px-3 text-slate-600 max-w-[220px]">
+                              <div className="truncate" title={s.attendance_evidence || ''}>
+                                {s.attendance_evidence || '—'}
+                              </div>
+                            </td>
+                          );
+                        case 'follow_up':
+                          return (
+                            <td key={colId} className="py-2.5 px-4 whitespace-nowrap">
+                              <select
+                                value={s.follow_up_status}
+                                onChange={(e) => {
+                                  const next = e.target.value as FollowUpStatus;
+                                  if (next === '已安排补课' && s.follow_up_status !== '已安排补课') {
+                                    onRequestMakeupSchedule({
+                                      fKey: s.key,
+                                      studentId: s.student_id,
+                                      studentName: s.student_name,
+                                      classId: s.class_id,
+                                      weekKey: s.week_key,
+                                      existingRemark: s.course_remark,
+                                    });
+                                    return;
+                                  }
+                                  store.setCourseFollowUp(s.key, next);
+                                }}
+                                aria-label={`${s.student_name} 跟进状态`}
+                                className={`h-8 px-2 text-xs border rounded-md focus:outline-none focus:border-blue-500 ${
+                                  FOLLOW_UP_SELECT_TONES[s.follow_up_status]
+                                }`}
+                              >
+                                {FOLLOW_UP_DEFS.map((f) => (
+                                  <option key={f.name} value={f.name}>
+                                    {f.name}
                                   </option>
                                 ))}
-                            </select>
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-4">
-                          <input
-                            type="text"
-                            value={s.course_remark}
-                            onChange={(e) => store.setCourseRemark(s.key, e.target.value)}
-                            placeholder="记录补课约定、请假原因或家长沟通要点..."
-                            className="w-full h-8 px-2.5 text-xs bg-white/85 focus:bg-white border border-slate-200 focus:border-blue-500 rounded-md text-slate-800 placeholder:text-slate-400 focus:outline-none transition-colors"
-                          />
-                        </td>
-                        <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => onOpenStudentDrawer(s.student_id, s.week_key)}
-                            className="px-2.5 py-1 text-xs font-medium text-blue-600 hover:bg-white/80 rounded-md transition-colors cursor-pointer"
-                          >
-                            360°详情
-                          </button>
-                        </td>
+                              </select>
+                            </td>
+                          );
+                        case 'reason_tags':
+                          return (
+                            <td key={colId} className="py-2.5 px-4">
+                              <div className="flex flex-wrap items-center gap-1 max-w-[220px]">
+                                {store.pinnedStudentReasons[s.student_id]?.enabled && (
+                                  <span
+                                    title="已开启长期固定原因保留（跨周自动继承）"
+                                    className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-bold rounded bg-blue-50 text-blue-700 border border-blue-200"
+                                  >
+                                    固定保留
+                                  </span>
+                                )}
+                                {s.reason_tags.length > 0 ? (
+                                  s.reason_tags.map((tag) => (
+                                    <button
+                                      key={tag}
+                                      type="button"
+                                      onClick={() => {
+                                        const pin = store.pinnedStudentReasons[s.student_id];
+                                        if (pin?.enabled && pin.tags.includes(tag)) {
+                                          store.updateStudentPinnedReason(s.student_id, {
+                                            tags: pin.tags.filter((x) => x !== tag),
+                                          });
+                                        }
+                                        if ((store.reasonTags[s.key] || []).includes(tag)) {
+                                          store.toggleCourseReasonTag(s.key, tag);
+                                        }
+                                      }}
+                                      title="点击移除该原因标签"
+                                      className="text-[11px] font-medium text-slate-700 hover:text-rose-600 bg-white/90 border border-slate-200/80 px-1.5 py-0.5 rounded cursor-pointer"
+                                    >
+                                      {tag} ×
+                                    </button>
+                                  ))
+                                ) : (
+                                  <span className="text-slate-400">—</span>
+                                )}
+                                <select
+                                  value=""
+                                  onChange={(e) => {
+                                    if (e.target.value) store.toggleCourseReasonTag(s.key, e.target.value);
+                                  }}
+                                  aria-label="添加原因标签"
+                                  className="h-6 px-1 text-[11px] text-blue-600 bg-white/70 border border-dashed border-slate-300 rounded hover:border-blue-400 cursor-pointer"
+                                >
+                                  <option value="">+ 标签</option>
+                                  {store.allReasonTags
+                                    .filter((t) => !s.reason_tags.includes(t.name))
+                                    .map((t) => (
+                                      <option key={t.name} value={t.name}>
+                                        {t.name}
+                                      </option>
+                                    ))}
+                                </select>
+                              </div>
+                            </td>
+                          );
+                        case 'remark':
+                          return (
+                            <td key={colId} className="py-2.5 px-4">
+                              <input
+                                type="text"
+                                value={s.course_remark}
+                                onChange={(e) => store.setCourseRemark(s.key, e.target.value)}
+                                placeholder="记录补课约定、请假原因或家长沟通要点..."
+                                className="w-full h-8 px-2.5 text-xs bg-white/85 focus:bg-white border border-slate-200 focus:border-blue-500 rounded-md text-slate-800 placeholder:text-slate-400 focus:outline-none transition-colors"
+                              />
+                            </td>
+                          );
+                        case 'actions':
+                          return (
+                            <td key={colId} className="py-2.5 px-4 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => onOpenStudentDrawer(s.student_id, s.week_key)}
+                                className="px-2.5 py-1 text-xs font-medium text-blue-600 hover:bg-white/80 rounded-md transition-colors cursor-pointer"
+                              >
+                                360°详情
+                              </button>
+                            </td>
+                          );
+                      }
+                    };
+
+                    return (
+                      <tr key={s.key} className={`${stStyle.row} transition-colors`}>
+                        {visibleTableCols.map((col) => renderCell(col.id))}
                       </tr>
                     );
                   })
