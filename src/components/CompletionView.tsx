@@ -113,6 +113,7 @@ export function CompletionView({
   const [onlyNeedFollow, setOnlyNeedFollow] = useState<boolean>(false);
   const [onlyFocused, setOnlyFocused] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<'table' | 'kanban' | 'multiweek'>('table');
+  const [denseTable, setDenseTable] = useState<boolean>(false);
   const [newTagName, setNewTagName] = useState<string>('');
   const [addingTag, setAddingTag] = useState<boolean>(false);
   const [manageTagsOpen, setManageTagsOpen] = useState<boolean>(false);
@@ -750,8 +751,10 @@ export function CompletionView({
 
       {/* 6-column KPI strip */}
       <section className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4" aria-label="完课核心指标">
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs font-medium text-slate-500">本周完课率</div>
+        <div className="bg-white border border-slate-200 border-l-[3px] border-l-blue-500 rounded-xl p-4">
+          <div className="text-xs font-medium text-slate-500">
+            {isMultiWeekMode ? `多周综合完课率（${targetWeeks.length}周）` : '本周完课率'}
+          </div>
           <div className="mt-2 text-2xl font-bold font-mono tabular-nums text-blue-600">
             {kpi.rate.toFixed(1)}%
           </div>
@@ -763,7 +766,7 @@ export function CompletionView({
         <button
           type="button"
           onClick={() => setStatusFilter((cur) => (cur === '已完课' ? 'all' : '已完课'))}
-          className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer ${
+          className={`text-left bg-white border border-l-[3px] border-l-emerald-500 rounded-xl p-4 transition-colors cursor-pointer ${
             statusFilter === '已完课' ? 'border-emerald-500 ring-1 ring-emerald-500' : 'border-slate-200 hover:border-slate-300'
           }`}
         >
@@ -785,7 +788,7 @@ export function CompletionView({
         <button
           type="button"
           onClick={() => setStatusFilter((cur) => (cur === '到课未完课' ? 'all' : '到课未完课'))}
-          className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer ${
+          className={`text-left bg-white border border-l-[3px] border-l-amber-500 rounded-xl p-4 transition-colors cursor-pointer ${
             statusFilter === '到课未完课' ? 'border-amber-500 ring-1 ring-amber-500' : 'border-slate-200 hover:border-slate-300'
           }`}
         >
@@ -804,7 +807,7 @@ export function CompletionView({
         <button
           type="button"
           onClick={() => setStatusFilter((cur) => (cur === '未到课' ? 'all' : '未到课'))}
-          className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer ${
+          className={`text-left bg-white border border-l-[3px] border-l-rose-500 rounded-xl p-4 transition-colors cursor-pointer ${
             statusFilter === '未到课' ? 'border-rose-500 ring-1 ring-rose-500' : 'border-slate-200 hover:border-slate-300'
           }`}
         >
@@ -823,7 +826,7 @@ export function CompletionView({
         <button
           type="button"
           onClick={() => setOnlyNeedFollow((v) => !v)}
-          className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer ${
+          className={`text-left bg-white border border-l-[3px] border-l-violet-500 rounded-xl p-4 transition-colors cursor-pointer ${
             onlyNeedFollow ? 'border-blue-500 ring-1 ring-blue-500' : 'border-slate-200 hover:border-slate-300'
           }`}
         >
@@ -836,7 +839,7 @@ export function CompletionView({
           </div>
         </button>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
+        <div className="bg-white border border-slate-200 border-l-[3px] border-l-teal-500 rounded-xl p-4">
           <div className="text-xs font-medium text-slate-500">跟进处理进度</div>
           <div className="mt-2 text-2xl font-bold font-mono tabular-nums text-slate-900">
             {kpi.followRate.toFixed(0)}%
@@ -853,9 +856,12 @@ export function CompletionView({
         </div>
       </section>
 
-      {/* Visualization Panel: 3 charts + follow-up/reason breakdown */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5" aria-label="完课多维可视化">
-        <div className="lg:col-span-3 bg-white border border-slate-200 rounded-xl p-5">
+      {/* Visualization Panel: 4-card insight row */}
+      <section
+        className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[0.95fr_1.45fr_1.05fr_1.05fr] gap-4"
+        aria-label="完课多维可视化"
+      >
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
           <div className="flex items-center justify-between mb-2">
             <h2 className="text-sm font-semibold text-slate-900">
               {isMultiWeekMode ? `多周三态构成（${targetWeeks.length}周）` : '本周三态构成'}
@@ -864,7 +870,7 @@ export function CompletionView({
           </div>
           <EChartBox
             option={donutOption}
-            height={230}
+            height={226}
             onChartClick={(p) => {
               const name = p.name as CourseStatus;
               if (name === '已完课' || name === '到课未完课' || name === '未到课') {
@@ -874,12 +880,19 @@ export function CompletionView({
           />
         </div>
 
-        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5">
-          <div className="flex items-center justify-between mb-2">
-            <h2 className="text-sm font-semibold text-slate-900">
-              周次完课趋势与三态堆叠（全部 {allWeekStats.length} 周）
-            </h2>
-            <div className="flex items-center gap-2">
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
+          <div className="flex items-center justify-between mb-2 gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <h2 className="text-sm font-semibold text-slate-900 truncate">
+                周次完课趋势与三态堆叠（{allWeekStats.length} 周）
+              </h2>
+              {allWeekStats.length > 0 && (
+                <span className="text-[11px] font-mono font-semibold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded shrink-0">
+                  周均 {(allWeekStats.reduce((s, w) => s + w.rate, 0) / allWeekStats.length).toFixed(1)}%
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
               {weekScopeMode === 'single' && weeks.length > 1 && (
                 <button
                   type="button"
@@ -889,12 +902,12 @@ export function CompletionView({
                   看全部周次
                 </button>
               )}
-              <span className="text-xs text-slate-400">点击柱体聚焦/取消</span>
+              <span className="text-[11px] text-slate-400 hidden sm:inline">点击柱体聚焦</span>
             </div>
           </div>
           <EChartBox
             option={trendOption}
-            height={238}
+            height={226}
             onChartClick={(p) => {
               const data = p.data as { weekKey?: string } | undefined;
               if (data?.weekKey) {
@@ -909,20 +922,68 @@ export function CompletionView({
           />
         </div>
 
-        <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-5">
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
           <div className="flex items-center justify-between mb-2">
             <h2 className="text-sm font-semibold text-slate-900">班级完课率横向对比</h2>
             <span className="text-xs text-slate-400">点击班级筛选</span>
           </div>
           <EChartBox
             option={classOption}
-            height={230}
+            height={226}
             onChartClick={(p) => {
               if (p.name) {
                 setClassFilter((cur) => (cur === p.name ? 'all' : String(p.name)));
               }
             }}
           />
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <h2 className="text-sm font-semibold text-slate-900">跟进进展</h2>
+              <span className="text-xs text-slate-400">点击状态筛选</span>
+            </div>
+            <div className="flex items-baseline justify-between">
+              <div className="text-xs text-slate-600">
+                <strong className="text-lg font-bold font-mono text-slate-900 tabular-nums">
+                  {kpi.markedFollow}
+                </strong>{' '}
+                / {kpi.needFollow} 已标记
+              </div>
+              <span className="text-xs font-mono font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded">
+                {kpi.followRate.toFixed(0)}%
+              </span>
+            </div>
+            <div className="mt-2 w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-teal-500 transition-all duration-300"
+                style={{ width: `${Math.min(100, kpi.followRate)}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="mt-3 grid grid-cols-2 gap-1.5">
+            {FOLLOW_UP_DEFS.map((f) => {
+              const count = followUpCounts.get(f.name) || 0;
+              const active = followFilter === f.name;
+              return (
+                <button
+                  key={f.name}
+                  type="button"
+                  onClick={() => setFollowFilter((cur) => (cur === f.name ? 'all' : f.name))}
+                  className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg border text-xs transition-colors cursor-pointer ${
+                    active
+                      ? 'border-blue-500 bg-blue-50 text-blue-700 font-semibold'
+                      : 'border-slate-200 bg-slate-50/70 hover:bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  <span className="truncate">{f.name}</span>
+                  <span className="font-mono font-semibold tabular-nums ml-1">{count}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </section>
 
@@ -1377,10 +1438,24 @@ export function CompletionView({
           重置
         </button>
 
-        <div className="ml-auto flex items-center gap-3">
+        <div className="ml-auto flex items-center gap-2.5">
           <span className="text-xs text-slate-500 tabular-nums whitespace-nowrap">
             显示 <strong className="text-slate-900 font-mono">{filteredStudents.length}</strong> / {allWeekStudents.length} 人
           </span>
+          {viewMode === 'table' && (
+            <button
+              type="button"
+              onClick={() => setDenseTable((v) => !v)}
+              className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                denseTable
+                  ? 'bg-blue-50 text-blue-700 border-blue-200'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+              title="切换表格行高密度"
+            >
+              {denseTable ? '紧凑视图' : '舒适视图'}
+            </button>
+          )}
           <div className="flex items-center p-0.5 bg-slate-100 rounded-lg">
             <button
               type="button"
@@ -1598,7 +1673,7 @@ export function CompletionView({
                   <th className="py-3 px-3 whitespace-nowrap text-right">操作</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200/70 text-xs">
+              <tbody className={`divide-y divide-slate-200/70 text-xs ${denseTable ? '[&_td]:!py-1.5' : ''}`}>
                 {filteredStudents.length === 0 ? (
                   <tr>
                     <td colSpan={11} className="py-12 text-center text-slate-500">
