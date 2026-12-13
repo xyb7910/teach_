@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { Code2, ExternalLink, FileSpreadsheet, Radio, RefreshCw, ShieldCheck, Sparkles, Wand2, X } from 'lucide-react';
+import { HtojBrowserSync } from './HtojBrowserSync';
+import { useState } from 'react';
+import { Code2, ExternalLink, FileSpreadsheet, Radio, RefreshCw, ShieldCheck, Wand2, X } from 'lucide-react';
 import { DEFAULT_HTOJ_TID, DEFAULT_HTOJ_URL } from '../types/dashboard';
 import type { DashboardStore } from '../hooks/useDashboardStore';
 import { parseOjExcelFile, parseOjPastedJson } from '../utils/parsers';
@@ -23,53 +24,12 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
   const [jsonName, setJsonName] = useState(`核桃OJ 题单 #${DEFAULT_HTOJ_TID}`);
   const [jsonText, setJsonText] = useState('');
   const [smartPaste, setSmartPaste] = useState('');
-  const [detectedSources, setDetectedSources] = useState<string[]>([]);
-
-  useEffect(() => {
-    if (!open) return;
-    const detected = store.detectBrowserHtojConfig();
-    setDetectedSources(detected.sourcesFound);
-    if (detected.trainingUrl && !trainingUrl) setTrainingUrl(detected.trainingUrl);
-    if (detected.cookie && !cookie) setCookie(detected.cookie);
-    if (detected.token && !token) setToken(detected.token);
-  }, [open]);
 
   if (!open) return null;
 
   const extractTid = (val: string) => {
     const m = val.match(/tid=(\d{4,24})/) || val.match(/^(\d{4,24})$/);
     return m ? m[1] : DEFAULT_HTOJ_TID;
-  };
-
-  const handleAutoDetectAndSync = async () => {
-    setFeedback(null);
-    const detected = store.detectBrowserHtojConfig();
-    setDetectedSources(detected.sourcesFound);
-    const nextUrl = detected.trainingUrl || trainingUrl.trim() || DEFAULT_HTOJ_URL;
-    const tid = extractTid(nextUrl);
-    const nextCookie = detected.cookie || cookie.trim();
-    const nextToken = detected.token || token.trim();
-
-    setTrainingUrl(nextUrl);
-    setCookie(nextCookie);
-    setToken(nextToken);
-    setRememberCreds(true);
-
-    const nextCfg = {
-      trainingUrl: nextUrl,
-      tid,
-      customApiUrl: customApiUrl.trim(),
-      cookie: nextCookie,
-      token: nextToken,
-      rememberCredentials: true,
-      pollIntervalSec: pollInterval,
-    };
-    store.setLiveSyncConfig(nextCfg);
-    const res = await store.syncHtojNow(nextCfg);
-    setFeedback({ type: res.ok ? 'ok' : 'err', text: res.message });
-    if (res.ok) {
-      setTimeout(onClose, 700);
-    }
   };
 
   const handleSmartPasteParse = (raw: string) => {
@@ -80,7 +40,8 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
     const mCookie =
       raw.match(/(?:-H\s+['"]cookie:\s*|['"]cookie['"]\s*:\s*['"]|cookie:\s*)([^'"\n\r]+)/i) ||
       raw.match(/((?:session|token|JSESSIONID|htoj_[^=;\s]+)=[^'"\n\r]+)/i);
-    const mAuth = raw.match(/(?:authorization['":\s]+(?:Bearer\s+)?|Bearer\s+)([A-Za-z0-9\-_.]{12,})/i);
+    const mAuth = raw.match(/authorization['":\s]+((?:Bearer\s+)?[^'"\s,]+)/i)
+      || raw.match(/\b(Bearer\s+[^'"\s,]+)/i);
 
     let hits = 0;
     if (mUrl) {
@@ -99,7 +60,6 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
       hits++;
     }
     if (hits > 0) {
-      setRememberCreds(true);
       setFeedback({ type: 'ok', text: `已从粘贴内容智能识别 ${hits} 项 HTOJ 配置，可直接点击拉取` });
     }
   };
@@ -238,29 +198,11 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
         <div className="px-6 py-4 overflow-y-auto space-y-4 text-xs">
           {tab === 'live' && (
             <>
-              {/* Auto-detect browser HTOJ config & direct pull */}
-              <div className="p-3 rounded-xl bg-blue-50/80 border border-blue-200 flex flex-wrap items-center justify-between gap-2.5">
-                <div className="space-y-0.5 min-w-0">
-                  <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                    自动读取当前浏览器 HTOJ 配置并直接拉取
-                  </div>
-                  <div className="text-[11px] text-slate-600">
-                    {detectedSources.length > 0
-                      ? `已检测到：${detectedSources.join('、')}`
-                      : '将自动扫描浏览器本地存储、Cookie 与当前题单配置后直接发起拉取'}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  disabled={store.syncStatus.syncing}
-                  onClick={handleAutoDetectAndSync}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${store.syncStatus.syncing ? 'animate-spin' : ''}`} />
-                  自动读取并直接拉取
-                </button>
-              </div>
+              <HtojBrowserSync onSync={(payload) => {
+                store.applyHtojOjPayload(payload);
+                setTrainingUrl(payload.sourceUrl);
+                setFeedback(null);
+              }} />
 
               {/* Smart Paste cURL / fetch / headers */}
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
@@ -313,7 +255,7 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Bearer Token / X-Token（如使用 Token 鉴权）
+                    Authorization（保留原始前缀）
                   </label>
                   <textarea
                     rows={3}
@@ -333,7 +275,7 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
                   type="text"
                   value={customApiUrl}
                   onChange={(e) => setCustomApiUrl(e.target.value)}
-                  placeholder="留空将自动探测常用接口；若 F12 看到具体 XHR 接口可直接填在此处"
+                  placeholder="留空使用核桃 OJ 成绩接口；若 F12 看到具体 XHR 接口可直接填在此处"
                   className="w-full h-9 px-3 font-mono text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:border-blue-500 focus:outline-none"
                 />
               </div>

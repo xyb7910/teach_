@@ -1,3 +1,4 @@
+import type { NormalizedTrainingPayload } from '../../lib/htojProxy';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BUILTIN_REASON_TAGS,
@@ -715,79 +716,6 @@ export function useDashboardStore() {
     showToast('已恢复默认风险等级计算权重');
   }, [showToast]);
 
-  const detectBrowserHtojConfig = useCallback((): {
-    cookie: string;
-    token: string;
-    trainingUrl: string;
-    tid: string;
-    customApiUrl: string;
-    sourcesFound: string[];
-  } => {
-    let cookie = liveSyncConfig.cookie || '';
-    let token = liveSyncConfig.token || '';
-    let trainingUrl = liveSyncConfig.trainingUrl || '';
-    let tid = liveSyncConfig.tid || '';
-    const customApiUrl = liveSyncConfig.customApiUrl || '';
-    const sourcesFound: string[] = [];
-
-    try {
-      const savedCredRaw = localStorage.getItem(CRED_STORAGE_KEY);
-      if (savedCredRaw) {
-        const p = JSON.parse(savedCredRaw) as { cookie?: string; token?: string };
-        if (p.cookie && !cookie) cookie = p.cookie;
-        if (p.token && !token) token = p.token;
-        if (p.cookie || p.token) sourcesFound.push('本地已记住的核桃OJ凭据');
-      }
-
-      if (document.cookie) {
-        const parts = document.cookie
-          .split(';')
-          .map((s) => s.trim())
-          .filter((s) => /htoj|hetao|session|token|auth/i.test(s));
-        if (parts.length && !cookie) {
-          cookie = parts.join('; ');
-          sourcesFound.push('当前域 Cookie');
-        }
-      }
-
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (!k || k === STORAGE_KEY || k === CRED_STORAGE_KEY) continue;
-        const v = localStorage.getItem(k) || '';
-        if (/htoj|hetao|training|tid=|22527066382336/i.test(k + v)) {
-          const mTid = v.match(/tid[=:"'\s]+(\d{6,24})/i);
-          if (mTid && (!tid || tid === DEFAULT_HTOJ_TID)) {
-            tid = mTid[1];
-            trainingUrl = `https://htoj.com.cn/cpp/admin/training/status?tid=${tid}`;
-            sourcesFound.push(`浏览器存储(${k})`);
-          }
-          const mTok = v.match(/(?:Bearer\s+|token[=:"'\s]+)([A-Za-z0-9\-_.]{16,})/i);
-          if (mTok && !token) {
-            token = mTok[1];
-            sourcesFound.push(`Token(${k})`);
-          }
-        }
-      }
-    } catch {
-      // ignore storage access errors
-    }
-
-    if (activeOjSource?.tid && (!tid || tid === DEFAULT_HTOJ_TID)) {
-      tid = activeOjSource.tid;
-      trainingUrl = activeOjSource.sourceUrl || `https://htoj.com.cn/cpp/admin/training/status?tid=${tid}`;
-      sourcesFound.push(`当前题单 #${tid}`);
-    }
-
-    return {
-      cookie,
-      token,
-      trainingUrl: trainingUrl || DEFAULT_HTOJ_URL,
-      tid: tid || DEFAULT_HTOJ_TID,
-      customApiUrl,
-      sourcesFound: Array.from(new Set(sourcesFound)),
-    };
-  }, [liveSyncConfig, activeOjSource]);
-
   const removeCustomReasonTag = useCallback((name: string) => {
     setCustomTags((prev) => prev.filter((t) => t.name !== name));
     setReasonTags((prev) => {
@@ -920,6 +848,28 @@ export function useDashboardStore() {
     });
   }, []);
 
+  const applyHtojOjPayload = useCallback((payload: NormalizedTrainingPayload) => {
+    const { tid, title, sourceUrl, fetchedAt, problems, records } = payload;
+    upsertOjSource({
+      id: `htoj_${tid}`,
+      name: title || `核桃OJ 题单 #${tid}`,
+      tid,
+      sourceUrl,
+      origin: 'live',
+      updatedAt: fetchedAt,
+      problems,
+      records,
+    }, true);
+    setSyncStatus((prev) => ({
+      ...prev,
+      syncing: false,
+      lastSyncedAt: fetchedAt,
+      lastError: null,
+      lastAttempts: [],
+    }));
+    showToast(`核桃OJ 实时同步成功（${problems.length} 题 · ${records.length} 条记录）`);
+  }, [showToast, upsertOjSource]);
+
   const syncHtojNow = useCallback(
     async (overrideConfig?: Partial<LiveSyncConfig>): Promise<{ ok: boolean; message: string }> => {
       const cfg = { ...liveSyncConfig, ...overrideConfig };
@@ -951,35 +901,7 @@ export function useDashboardStore() {
           return { ok: false, message: msg };
         }
 
-        const p = data.payload as {
-          tid: string;
-          title: string;
-          sourceUrl: string;
-          fetchedAt: string;
-          problems: OjTrainingSource['problems'];
-          records: OjTrainingSource['records'];
-        };
-
-        const src: OjTrainingSource = {
-          id: `htoj_${p.tid}`,
-          name: p.title || `核桃OJ 题单 #${p.tid}`,
-          tid: p.tid,
-          sourceUrl: p.sourceUrl,
-          origin: 'live',
-          updatedAt: p.fetchedAt,
-          problems: p.problems,
-          records: p.records,
-        };
-
-        upsertOjSource(src, true);
-        setSyncStatus((prev) => ({
-          ...prev,
-          syncing: false,
-          lastSyncedAt: p.fetchedAt,
-          lastError: null,
-          lastAttempts: [],
-        }));
-        showToast(`核桃OJ 实时同步成功（${p.problems.length} 题 · ${p.records.length} 条记录）`);
+        applyHtojOjPayload(data.payload);
         return { ok: true, message: '同步成功' };
       } catch (err) {
         const msg = err instanceof Error ? err.message : '网络请求异常';
@@ -987,7 +909,7 @@ export function useDashboardStore() {
         return { ok: false, message: msg };
       }
     },
-    [liveSyncConfig, showToast, upsertOjSource]
+    [liveSyncConfig, applyHtojOjPayload]
   );
 
   // Automatic polling timer when teacher enables interval
@@ -1052,6 +974,25 @@ export function useDashboardStore() {
     setExamSheets((prev) => prev.filter((s) => s.id !== id));
   }, []);
 
+  const applyHtojExamPayload = useCallback((payload: NormalizedTrainingPayload, levelName: string, targetRate: number) => {
+    const { tid, title, sourceUrl, fetchedAt, problems, records } = payload;
+    upsertExamSheet({
+      id: `exam_htoj_${levelName}_${tid}`,
+      levelName,
+      name: title || `${levelName} 核桃OJ题单 #${tid}`,
+      mode: 'detailed',
+      origin: 'live',
+      tid,
+      sourceUrl,
+      targetRate,
+      updatedAt: fetchedAt,
+      problems,
+      detailedRecords: records,
+      summaryRecords: [],
+    });
+    showToast(`已同步「${levelName}」题单（${problems.length} 题 · ${records.length} 条记录）`);
+  }, [upsertExamSheet, showToast]);
+
   const syncHtojExamSheet = useCallback(
     async (
       levelName: string,
@@ -1074,36 +1015,13 @@ export function useDashboardStore() {
         if (!resp.ok || !data.ok) {
           return { ok: false, message: data.message || `同步失败（HTTP ${resp.status}）` };
         }
-        const p = data.payload as {
-          tid: string;
-          title: string;
-          sourceUrl: string;
-          fetchedAt: string;
-          problems: OjTrainingSource['problems'];
-          records: OjTrainingSource['records'];
-        };
-        const sheet: ExamSheetSource = {
-          id: `exam_htoj_${levelName}_${p.tid}`,
-          levelName,
-          name: p.title || `${levelName} 核桃OJ题单 #${p.tid}`,
-          mode: 'detailed',
-          origin: 'live',
-          tid: p.tid,
-          sourceUrl: p.sourceUrl,
-          targetRate,
-          updatedAt: p.fetchedAt,
-          problems: p.problems,
-          detailedRecords: p.records,
-          summaryRecords: [],
-        };
-        upsertExamSheet(sheet);
-        showToast(`已同步「${levelName}」题单（${p.problems.length} 题 · ${p.records.length} 条记录）`);
+        applyHtojExamPayload(data.payload, levelName, targetRate);
         return { ok: true, message: '同步成功' };
       } catch (err) {
         return { ok: false, message: err instanceof Error ? err.message : '网络请求异常' };
       }
     },
-    [liveSyncConfig.cookie, liveSyncConfig.token, liveSyncConfig.customApiUrl, upsertExamSheet, showToast]
+    [liveSyncConfig.cookie, liveSyncConfig.token, liveSyncConfig.customApiUrl, applyHtojExamPayload]
   );
 
   const updateStudentExamProfile = useCallback(
@@ -1361,7 +1279,6 @@ export function useDashboardStore() {
     renameReasonTag,
     toggleBuiltinTagVisible,
     resetReasonTags,
-    detectBrowserHtojConfig,
     ojSources,
     activeOjSource,
     activeOjSourceId,
@@ -1411,11 +1328,13 @@ export function useDashboardStore() {
     removeCompletionSource,
     upsertOjSource,
     removeOjSource,
+    applyHtojOjPayload,
     syncHtojNow,
     addCustomExamLevel,
     removeCustomExamLevel,
     upsertExamSheet,
     removeExamSheet,
+    applyHtojExamPayload,
     syncHtojExamSheet,
     updateStudentExamProfile,
     toggleStudentEnrolledLevel,

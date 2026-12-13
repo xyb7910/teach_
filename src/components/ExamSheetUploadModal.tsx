@@ -1,3 +1,4 @@
+import { HtojBrowserSync } from './HtojBrowserSync';
 import { useMemo, useState } from 'react';
 import {
   CheckCircle2,
@@ -442,6 +443,12 @@ export function ExamSheetUploadModal({
                   </button>
                 </div>
               </div>
+
+              <HtojBrowserSync key={htojLevel} onSync={(payload) => {
+                store.applyHtojExamPayload(payload, htojLevel, Math.max(0.3, Math.min(1, htojTargetPct / 100)));
+                setHtojUrl(payload.sourceUrl);
+                setStatusMsg(null);
+              }} />
 
               <div>
                 <label className="block font-medium text-slate-700 mb-1">核桃 OJ 题单链接或 TID</label>

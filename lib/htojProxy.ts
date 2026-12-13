@@ -332,27 +332,17 @@ export async function fetchHtojTrainingStatus(rawBody: unknown): Promise<HtojPro
     };
   }
 
-  const candidateUrls: string[] = [];
-  if (body.customApiUrl && body.customApiUrl.trim()) {
-    const validated = validateAllowedUrl(body.customApiUrl.trim());
-    if (!validated) {
-      return {
-        statusCode: 400,
-        body: {
-          ok: false,
-          code: 'disallowed_host',
-          message: '自定义接口地址仅允许使用 https://htoj.com.cn 或 https://api.htoj.com.cn 域名。',
-        },
-      };
-    }
-    candidateUrls.push(validated.toString());
-  } else {
-    candidateUrls.push(
-      `https://api.htoj.com.cn/cpp/admin/training/status?tid=${tid}`,
-      `https://htoj.com.cn/api/cpp/admin/training/status?tid=${tid}`,
-      `https://api.htoj.com.cn/api/cpp/admin/training/status?tid=${tid}`,
-      `https://htoj.com.cn/cpp/admin/training/status?tid=${tid}`
-    );
+  const progressPath = '/api/code-community/api/admin/training/get-training-progress';
+  const custom = typeof body.customApiUrl === 'string' ? body.customApiUrl.trim() : '';
+  const endpoint = validateAllowedUrl(custom || `https://api.htoj.com.cn${progressPath}`);
+  if (!endpoint) {
+    return { statusCode: 400, body: { ok: false, code: 'disallowed_host', message: '请使用核桃 OJ 官方 HTTPS 接口地址。' } };
+  }
+  const isProgress = endpoint.pathname === progressPath;
+  if (isProgress) {
+    endpoint.searchParams.set('tid', tid);
+    endpoint.searchParams.set('keyword', '');
+    endpoint.searchParams.set('limit', '100');
   }
 
   const headers: Record<string, string> = {
@@ -368,118 +358,98 @@ export async function fetchHtojTrainingStatus(rawBody: unknown): Promise<HtojPro
   if (rawCookie) {
     headers['Cookie'] = rawCookie;
   }
-  if (rawToken) {
+  if (isProgress) {
+    headers['Hetao-Oj-Zone'] = 'cpp';
+    if (rawToken) headers.Authorization = rawToken;
+  } else if (rawToken) {
     headers['Authorization'] = rawToken.toLowerCase().startsWith('bearer ')
       ? rawToken
       : `Bearer ${rawToken}`;
     headers['X-Token'] = rawToken.replace(/^bearer\s+/i, '');
   }
 
-  const attempts: { url: string; status: number; contentType: string; note: string }[] = [];
-
-  for (const targetUrl of candidateUrls) {
-    const checked = validateAllowedUrl(targetUrl);
-    if (!checked) continue;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 9000);
+  const sourceUrl = headers.Referer;
+  const url = endpoint.origin + endpoint.pathname;
+  const rows = new Map<string, Record<string, unknown>>();
+  const problems = new Map<string, NormalizedProblem>();
+  let expected: number | undefined;
+  const deadline = AbortSignal.timeout(25000);
+  for (let page = 1; ; page++) {
+    if (isProgress) endpoint.searchParams.set('currentPage', String(page));
+    let status = 0;
+    let contentType = '';
+    function fail(note: string, auth = false): HtojProxyResult {
+      return {
+        statusCode: auth ? 401 : 502,
+        body: {
+          ok: false, code: auth ? 'auth_required' : 'upstream_unavailable',
+          message: note, attempts: [{ url, status, contentType, note }],
+        },
+      };
+    }
+    const login = '请确认核桃 OJ 已登录且有题单管理权限，使用浏览器扩展同步，或更新 Cookie / Token。';
     try {
-      const upstream = await fetch(checked.toString(), {
-        method: 'GET',
-        headers,
-        redirect: 'manual',
-        signal: controller.signal,
+      const response = await fetch(endpoint.toString(), {
+        method: 'GET', headers, redirect: 'manual', signal: deadline,
       });
-      clearTimeout(timer);
-
-      const contentType = upstream.headers.get('content-type') || '';
-      const status = upstream.status;
-
-      if (status === 401 || status === 403 || status === 302 || status === 301) {
-        attempts.push({ url: checked.toString(), status, contentType, note: '需要管理员登录态或权限不足' });
-        continue;
+      status = response.status;
+      contentType = response.headers.get('content-type') || '';
+      if ([401, 403, 301, 302, 303, 307, 308].includes(status)) return fail(login, true);
+      if (!response.ok) return fail(`核桃 OJ 第 ${page} 页请求失败（HTTP ${status}）。`);
+      const text = await response.text();
+      const html = text.trimStart().startsWith('<');
+      const json = html ? tryExtractEmbeddedJsonFromHtml(text) : JSON.parse(text);
+      if (html && !json) return fail('接口返回了网页。' + login, isProgress);
+      const code = String(json?.errCode ?? json?.errcode ?? json?.code ?? json?.status);
+      const message = json?.errMsg ?? json?.errmsg ?? json?.message ?? json?.msg ?? '';
+      if (['401', '403'].includes(code) || /登录|权限|unauthorized|forbidden/i.test(message)) {
+        return fail(login, true);
+      }
+      if (isProgress && (json?.errCode ?? json?.errcode) != null && code !== '0') {
+        return fail('核桃 OJ 返回业务错误，请在题单成绩页确认访问状态。');
+      }
+      const data = json?.data ?? json;
+      if (!isProgress) {
+        const payload = normalizeHtojJson(json, tid, sourceUrl);
+        return payload ? { statusCode: 200, body: { ok: true, endpoint: url, payload } }
+          : fail('自定义接口未返回可识别的题单成绩。');
       }
 
-      const text = await upstream.text();
-      if (contentType.includes('application/json') || text.trim().startsWith('{') || text.trim().startsWith('[')) {
-        try {
-          const json = JSON.parse(text);
-          const codeVal = json && typeof json === 'object' ? (json.code ?? json.status) : undefined;
-          if (
-            codeVal === 401 ||
-            codeVal === 403 ||
-            /未登录|login|unauthorized/i.test(String(json?.message || json?.msg || ''))
-          ) {
-            attempts.push({
-              url: checked.toString(),
-              status,
-              contentType,
-              note: String(json?.message || json?.msg || '核桃OJ 返回未登录状态'),
-            });
-            continue;
-          }
-          const normalized = normalizeHtojJson(
-            json,
-            tid,
-            `https://htoj.com.cn/cpp/admin/training/status?tid=${tid}`
-          );
-          if (normalized) {
-            return {
-              statusCode: 200,
-              body: { ok: true, endpoint: checked.toString(), payload: normalized },
-            };
-          }
-          attempts.push({
-            url: checked.toString(),
-            status,
-            contentType,
-            note: '已收到 JSON 响应，但字段结构与题单成绩格式不匹配（可自定义抓包接口地址或直接粘贴 JSON）',
-          });
-        } catch {
-          attempts.push({ url: checked.toString(), status, contentType, note: '响应 JSON 解析失败' });
-        }
-      } else if (contentType.includes('text/html') && status >= 200 && status < 300) {
-        const embedded = tryExtractEmbeddedJsonFromHtml(text);
-        if (embedded) {
-          const normalized = normalizeHtojJson(
-            embedded,
-            tid,
-            `https://htoj.com.cn/cpp/admin/training/status?tid=${tid}`
-          );
-          if (normalized) {
-            return {
-              statusCode: 200,
-              body: { ok: true, endpoint: checked.toString(), payload: normalized },
-            };
-          }
-        }
-        attempts.push({
-          url: checked.toString(),
-          status,
-          contentType,
-          note: '页面返回前端 SPA 外壳 HTML（数据由登录后异步接口加载），请在同步配置中填写浏览器 F12 看到的真实 JSON 接口地址与 Cookie',
-        });
-      } else {
-        attempts.push({ url: checked.toString(), status, contentType, note: `HTTP ${status}` });
+      const total = Number(data?.total);
+      if (data?.total == null || !Number.isSafeInteger(total) || total < 0 || !Array.isArray(data.records)) {
+        return fail(`无法识别核桃 OJ 第 ${page} 页成绩。请尝试使用浏览器扩展同步。`);
       }
-    } catch (err) {
-      clearTimeout(timer);
-      const msg = err instanceof Error && err.name === 'AbortError' ? '请求超时（9秒）' : '网络连接失败';
-      attempts.push({ url: checked.toString(), status: 0, contentType: '', note: msg });
+      expected ??= total;
+      if (expected !== total) return fail('同步期间成绩总数发生变化，请重新拉取。');
+      if (!total) return fail('这份题单暂无学员成绩。');
+      const before = rows.size;
+      for (const row of data.records) {
+        const uid = String(row?.userId ?? row?.uid ?? '').trim();
+        const key = String(row?.uid ?? '').trim() || uid;
+        if (!uid || !Array.isArray(row.problemStatusList)) return fail('学员逐题成绩格式异常。');
+        if (rows.has(key)) continue;
+        const details = [];
+        for (const problem of row.problemStatusList) {
+          const id = String(problem?.problemId ?? problem?.problemNo ?? '').trim();
+          if (!id) return fail('逐题成绩缺少题目编号。');
+          if (!problems.has(id)) problems.set(id, { id, title: String(problem.title ?? id) });
+          const score = toNumberOrNull(problem.score);
+          details.push({ problemId: id, score: score !== null && score >= 0 ? score : null,
+            cheat: toBoolCheat(problem.cheatTag) });
+        }
+        rows.set(key, { uid, username: row.username, nickname: row.nickname,
+          name: row.realName ?? row.name, total: row.totalScore, details });
+      }
+      if (rows.size === before || rows.size > total) return fail(`成绩不完整（${rows.size}/${total}），请重新拉取。`);
+      if (rows.size < total) continue;
+      const payload = normalizeHtojJson({
+        title: data.title, problems: [...problems.values()], records: [...rows.values()],
+      }, tid, sourceUrl);
+      if (!payload) return fail('这份题单暂无逐题成绩。');
+      return { statusCode: 200, body: { ok: true, endpoint: url, payload } };
+    } catch (error) {
+      if (deadline.aborted) return fail('核桃 OJ 请求超时，请使用浏览器扩展同步。');
+      return fail(error instanceof SyntaxError ? '核桃 OJ 响应格式异常。' : `核桃 OJ 第 ${page} 页网络连接失败。`);
     }
   }
-
-  const needsAuth = attempts.some(
-    (a) => a.status === 401 || a.status === 403 || a.status === 302 || a.note.includes('未登录')
-  );
-  return {
-    statusCode: needsAuth ? 401 : 502,
-    body: {
-      ok: false,
-      code: needsAuth ? 'auth_required' : 'upstream_unavailable',
-      message: needsAuth
-        ? '核桃OJ 管理后台要求有效的管理员登录态（Cookie 或 Token），请在配置中粘贴登录后请求头再试，或直接上传核桃OJ 导出的成绩 Excel 表。'
-        : '未能直接解析该题单的实时接口数据。若核桃OJ 管理页通过独立 API 加载数据，请在配置中填入浏览器 Network 面板中的题单 JSON 接口地址与 Cookie，或使用 Excel / JSON 粘贴导入。',
-      attempts,
-    },
-  };
 }
