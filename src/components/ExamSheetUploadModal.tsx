@@ -186,6 +186,10 @@ export function ExamSheetUploadModal({
       setStatusMsg({ type: 'err', text: '请输入核桃 OJ 题单链接或 TID。' });
       return;
     }
+    if (!htojToken.trim() && !store.liveSyncConfig.token.trim() && !store.liveSyncConfig.customApiUrl.trim()) {
+      setStatusMsg({ type: 'err', text: '代理没有授权，请点击「使用当前浏览器登录」，再从扩展选择题单。' });
+      return;
+    }
     setSyncingHtoj(true);
     setStatusMsg(null);
     const res = await store.syncHtojExamSheet(
@@ -209,6 +213,14 @@ export function ExamSheetUploadModal({
   const handleRefreshLiveSheet = async (sheet: ExamSheetSource) => {
     const ref = sheet.sourceUrl || sheet.tid;
     if (!ref) return;
+    if (!store.liveSyncConfig.token.trim() && !store.liveSyncConfig.customApiUrl.trim()) {
+      setActiveTab('htoj');
+      setHtojLevel(sheet.levelName);
+      setHtojTargetPct(Math.round(sheet.targetRate * 100));
+      setHtojUrl(ref);
+      setStatusMsg({ type: 'ok', text: '请使用浏览器扩展选择原题单并拉取。' });
+      return;
+    }
     setRefreshingId(sheet.id);
     const res = await store.syncHtojExamSheet(sheet.levelName, ref, sheet.targetRate);
     setRefreshingId(null);
@@ -444,7 +456,7 @@ export function ExamSheetUploadModal({
                 </div>
               </div>
 
-              <HtojBrowserSync key={htojLevel} onSync={(payload) => {
+              <HtojBrowserSync key={htojLevel} tid={htojUrl.match(/(?:tid=|^)(\d{4,24})/)?.[1]} onSync={(payload) => {
                 store.applyHtojExamPayload(payload, htojLevel, Math.max(0.3, Math.min(1, htojTargetPct / 100)));
                 setHtojUrl(payload.sourceUrl);
                 setStatusMsg(null);
@@ -467,7 +479,7 @@ export function ExamSheetUploadModal({
                     className="inline-flex items-center gap-1.5 px-4 h-9 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${syncingHtoj ? 'animate-spin' : ''}`} />
-                    {syncingHtoj ? '拉取中...' : '立即同步并归入该等级'}
+                    {syncingHtoj ? '拉取中...' : '通过代理同步'}
                   </button>
                 </div>
               </div>

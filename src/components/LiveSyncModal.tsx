@@ -1,5 +1,5 @@
 import { HtojBrowserSync } from './HtojBrowserSync';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Code2, ExternalLink, FileSpreadsheet, Radio, RefreshCw, ShieldCheck, Wand2, X } from 'lucide-react';
 import { DEFAULT_HTOJ_TID, DEFAULT_HTOJ_URL } from '../types/dashboard';
 import type { DashboardStore } from '../hooks/useDashboardStore';
@@ -12,7 +12,7 @@ interface LiveSyncModalProps {
 }
 
 export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
-  const [tab, setTab] = useState<'live' | 'json' | 'excel'>('live');
+  const [tab, setTab] = useState<'browser' | 'live' | 'json' | 'excel'>('browser');
   const [trainingUrl, setTrainingUrl] = useState(store.liveSyncConfig.trainingUrl || DEFAULT_HTOJ_URL);
   const [customApiUrl, setCustomApiUrl] = useState(store.liveSyncConfig.customApiUrl || '');
   const [cookie, setCookie] = useState(store.liveSyncConfig.cookie || '');
@@ -24,6 +24,17 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
   const [jsonName, setJsonName] = useState(`核桃OJ 题单 #${DEFAULT_HTOJ_TID}`);
   const [jsonText, setJsonText] = useState('');
   const [smartPaste, setSmartPaste] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setTab('browser');
+      setFeedback(null);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    setPollInterval(store.liveSyncConfig.pollIntervalSec);
+  }, [store.liveSyncConfig.pollIntervalSec]);
 
   if (!open) return null;
 
@@ -65,6 +76,11 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
   };
 
   const handleSaveAndSync = async () => {
+    if (!token.trim() && !customApiUrl.trim()) {
+      setTab('browser');
+      setFeedback({ type: 'err', text: '默认代理需要 Authorization。仅在核桃 OJ 网页登录时，请使用上方的浏览器扩展同步。' });
+      return;
+    }
     setFeedback(null);
     const tid = extractTid(trainingUrl);
     const nextCfg = {
@@ -76,8 +92,9 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
       rememberCredentials: rememberCreds,
       pollIntervalSec: pollInterval,
     };
-    store.setLiveSyncConfig(nextCfg);
     const res = await store.syncHtojNow(nextCfg);
+    if (res.ok) store.setLiveSyncConfig(nextCfg);
+    if (res.authRequired) setTab('browser');
     setFeedback({ type: res.ok ? 'ok' : 'err', text: res.message });
     if (res.ok) {
       setTimeout(onClose, 700);
@@ -85,6 +102,10 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
   };
 
   const handleSaveConfigOnly = () => {
+    if (pollInterval && !token.trim() && !customApiUrl.trim()) {
+      setFeedback({ type: 'err', text: '开启定时拉取需要代理授权。使用浏览器扩展时，请关闭定时拉取。' });
+      return;
+    }
     const tid = extractTid(trainingUrl);
     store.setLiveSyncConfig({
       trainingUrl: trainingUrl.trim() || DEFAULT_HTOJ_URL,
@@ -137,7 +158,7 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
           <div>
             <h2 className="text-base font-bold text-slate-900">核桃OJ 实时追踪与题单接入</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              通过服务端安全代理定时拉取核桃OJ 题单，并支持 JSON 粘贴与 Excel 导入无缝兜底
+              使用浏览器扩展同步已登录的题单，或导入导出的成绩文件。
             </p>
           </div>
           <button
@@ -152,7 +173,16 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
 
         {/* Mode selector */}
         <div className="px-6 pt-4">
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
+            <button
+              type="button"
+              onClick={() => { setTab('browser'); setFeedback(null); }}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
+                tab === 'browser' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              浏览器同步
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -164,7 +194,7 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
               }`}
             >
               <Radio className="w-3.5 h-3.5" />
-              后端代理实时同步
+              代理同步（高级）
             </button>
             <button
               type="button"
@@ -196,14 +226,20 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
         </div>
 
         <div className="px-6 py-4 overflow-y-auto space-y-4 text-xs">
-          {tab === 'live' && (
-            <>
-              <HtojBrowserSync onSync={(payload) => {
+          {tab === 'browser' && (
+            <HtojBrowserSync
+              tid={store.activeOjSource?.tid || extractTid(trainingUrl)}
+              onSync={(payload) => {
                 store.applyHtojOjPayload(payload);
                 setTrainingUrl(payload.sourceUrl);
                 setFeedback(null);
-              }} />
+              }}
+            />
+          )}
 
+          {tab === 'live' && (
+            <>
+              <p className="text-slate-600">代理不会继承浏览器登录状态。默认接口需要授权请求头，只有 Cookie 时请改用浏览器同步。</p>
               {/* Smart Paste cURL / fetch / headers */}
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
                 <label className="font-semibold text-slate-700 flex items-center gap-1.5">
@@ -261,7 +297,7 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
                     rows={3}
                     value={token}
                     onChange={(e) => setToken(e.target.value)}
-                    placeholder="可选：粘贴 Authorization Token"
+                    placeholder="默认代理需要完整的 Authorization 值"
                     className="w-full p-2.5 font-mono text-[11px] bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:border-blue-500 focus:outline-none resize-none"
                   />
                 </div>
@@ -371,15 +407,6 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
               }`}
             >
               <div className="font-medium">{feedback.text}</div>
-              {feedback.type === 'err' && store.syncStatus.lastAttempts.length > 0 && (
-                <ul className="mt-2 space-y-1 text-[11px] opacity-90 list-disc pl-4">
-                  {store.syncStatus.lastAttempts.map((a, idx) => (
-                    <li key={idx} className="font-mono break-all">
-                      [{a.status || 'ERR'}] {a.url} — {a.note}
-                    </li>
-                  ))}
-                </ul>
-              )}
             </div>
           )}
         </div>
@@ -408,7 +435,7 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${store.syncStatus.syncing ? 'animate-spin' : ''}`} />
-                {store.syncStatus.syncing ? '同步中…' : '保存并立即拉取'}
+                {store.syncStatus.syncing ? '同步中…' : '通过代理拉取并保存'}
               </button>
             </>
           )}

@@ -55,3 +55,14 @@ test('extension payload and custom endpoint retain scores and flags', async t =>
   assert.deepEqual(expected.records[0].scores,[90]);
   assert.deepEqual(expected.records[0].cheats,[true]);
 });
+
+test('distinguish rejected login from missing permission even when HTTP is 200', async t => {
+  for (const errCode of [401, 403]) {
+    const mock = t.mock.method(globalThis, 'fetch', async () => Response.json({ errCode, data: null }));
+    const {statusCode, body} = await fetchHtojTrainingStatus({...config, token: 'expired'});
+    assert.equal(statusCode, errCode);
+    assert.equal(body.code, errCode === 401 ? 'auth_required' : 'permission_denied');
+    assert.deepEqual(body.attempts, []);
+    mock.mock.restore();
+  }
+});

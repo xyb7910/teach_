@@ -47,7 +47,6 @@ export interface SyncStatusState {
   syncing: boolean;
   lastSyncedAt: string | null;
   lastError: string | null;
-  lastAttempts: { url: string; status: number; contentType: string; note: string }[];
   isPollingActive: boolean;
 }
 
@@ -261,7 +260,6 @@ export function useDashboardStore() {
     syncing: false,
     lastSyncedAt: null,
     lastError: null,
-    lastAttempts: [],
     isPollingActive: false,
   });
 
@@ -865,13 +863,12 @@ export function useDashboardStore() {
       syncing: false,
       lastSyncedAt: fetchedAt,
       lastError: null,
-      lastAttempts: [],
     }));
     showToast(`核桃OJ 实时同步成功（${problems.length} 题 · ${records.length} 条记录）`);
   }, [showToast, upsertOjSource]);
 
   const syncHtojNow = useCallback(
-    async (overrideConfig?: Partial<LiveSyncConfig>): Promise<{ ok: boolean; message: string }> => {
+    async (overrideConfig?: Partial<LiveSyncConfig>): Promise<{ ok: boolean; message: string; authRequired?: boolean }> => {
       const cfg = { ...liveSyncConfig, ...overrideConfig };
       setSyncStatus((prev) => ({ ...prev, syncing: true, lastError: null }));
       try {
@@ -892,13 +889,12 @@ export function useDashboardStore() {
             ...prev,
             syncing: false,
             lastError: msg,
-            lastAttempts: Array.isArray(data.attempts) ? data.attempts : [],
-            isPollingActive: resp.status === 401 ? false : prev.isPollingActive,
+            isPollingActive: [401, 403].includes(resp.status) ? false : prev.isPollingActive,
           }));
-          if (resp.status === 401) {
+          if ([401, 403].includes(resp.status)) {
             setLiveSyncConfig((prev) => ({ ...prev, pollIntervalSec: 0 }));
           }
-          return { ok: false, message: msg };
+          return { ok: false, message: msg, authRequired: resp.status === 401 };
         }
 
         applyHtojOjPayload(data.payload);
@@ -915,7 +911,7 @@ export function useDashboardStore() {
   // Automatic polling timer when teacher enables interval
   useEffect(() => {
     const sec = liveSyncConfig.pollIntervalSec;
-    if (!sec) {
+    if (!sec || (!liveSyncConfig.token.trim() && !liveSyncConfig.customApiUrl.trim())) {
       setSyncStatus((prev) => ({ ...prev, isPollingActive: false }));
       return;
     }

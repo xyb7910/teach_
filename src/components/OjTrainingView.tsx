@@ -752,11 +752,11 @@ export function OjTrainingView({
           <button
             type="button"
             onClick={() => {
-              const { cookie, token, customApiUrl } = store.liveSyncConfig;
-              if (!cookie && !token && !customApiUrl) return onOpenLiveSync();
+              const { token, customApiUrl } = store.liveSyncConfig;
+              if (!token.trim() && !customApiUrl.trim()) return onOpenLiveSync();
               store.syncHtojNow(activeSource?.tid && !customApiUrl
                 ? { trainingUrl: activeSource.tid, tid: activeSource.tid }
-                : undefined);
+                : undefined).then((result) => { if (result.authRequired) onOpenLiveSync(); });
             }}
             disabled={store.syncStatus.syncing}
             className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap cursor-pointer"

@@ -3,10 +3,11 @@ import { Link2 } from 'lucide-react';
 import { normalizeHtojJson, type NormalizedTrainingPayload } from '../../lib/htojProxy';
 
 interface HtojBrowserSyncProps {
+  tid?: string;
   onSync: (payload: NormalizedTrainingPayload) => void;
 }
 
-export function HtojBrowserSync({ onSync }: HtojBrowserSyncProps) {
+export function HtojBrowserSync({ onSync, tid }: HtojBrowserSyncProps) {
   const [requestId, setRequestId] = useState('');
   const [feedback, setFeedback] = useState('');
 
@@ -52,6 +53,22 @@ export function HtojBrowserSync({ onSync }: HtojBrowserSyncProps) {
       data-teach-htoj-request={requestId || undefined}
       className="space-y-2 rounded-lg border border-blue-200 bg-blue-50 p-3"
     >
+      <div className="space-y-2 text-xs leading-5 text-slate-700">
+        <p>在同一个 Chrome 或 Edge 浏览器里登录核桃 OJ，打开题单成绩页并保持标签页开启。扩展只传回题目和成绩，无需填写 Cookie 或 Token。</p>
+        {tid && /^\d{4,24}$/.test(tid) && (
+          <a href={`https://htoj.com.cn/cpp/admin/training/status?tid=${tid}`} target="_blank" rel="noreferrer" className="text-blue-700 underline">
+            打开题单 #{tid} 成绩页
+          </a>
+        )}
+        <details>
+          <summary className="cursor-pointer font-semibold">首次使用？下载并安装扩展</summary>
+          <ol className="list-decimal pl-5">
+            <li><a className="text-blue-700 underline" href="/htoj-browser-extension.zip" download>下载核桃 OJ 同步扩展</a>，解压到本地文件夹。</li>
+            <li>打开 Chrome 的扩展程序管理页或 Edge 的扩展管理页，开启开发者模式。</li>
+            <li>点击「加载已解压的扩展程序」，选择包含 manifest.json 的文件夹。</li>
+          </ol>
+        </details>
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
@@ -70,7 +87,7 @@ export function HtojBrowserSync({ onSync }: HtojBrowserSyncProps) {
       <p role="status" className="text-xs text-slate-700">
         {requestId
           ? '请点击浏览器工具栏上的「教学数据看板 · 核桃 OJ 同步」，选择题单并拉取。'
-          : feedback || '需要 Chrome 或 Edge 扩展，并在同一浏览器打开已登录的核桃 OJ 题单成绩页。'}
+          : feedback || '在看板点击上方按钮，再打开工具栏的同步扩展，选择题单并点击「拉取并同步」。'}
       </p>
     </div>
   );

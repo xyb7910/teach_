@@ -378,23 +378,27 @@ export async function fetchHtojTrainingStatus(rawBody: unknown): Promise<HtojPro
     if (isProgress) endpoint.searchParams.set('currentPage', String(page));
     let status = 0;
     let contentType = '';
-    function fail(note: string, auth = false): HtojProxyResult {
+    function fail(note: string, auth = false, forbidden = false): HtojProxyResult {
       return {
-        statusCode: auth ? 401 : 502,
+        statusCode: forbidden ? 403 : auth ? 401 : 502,
         body: {
-          ok: false, code: auth ? 'auth_required' : 'upstream_unavailable',
-          message: note, attempts: [{ url, status, contentType, note }],
+          ok: false, code: forbidden ? 'permission_denied' : auth ? 'auth_required' : 'upstream_unavailable',
+          message: note, attempts: auth || forbidden ? [] : [{ url, status, contentType, note }],
         },
       };
     }
-    const login = '请确认核桃 OJ 已登录且有题单管理权限，使用浏览器扩展同步，或更新 Cookie / Token。';
+    const login = rawToken || rawCookie
+      ? '核桃 OJ 未接受代理的登录信息。请使用浏览器扩展同步，或更新代理授权。'
+      : '代理没有登录信息，无法沿用其他标签页的登录状态。请使用浏览器扩展同步。';
+    const denied = '核桃 OJ 拒绝访问该题单，请先确认当前账号能在题单成绩页查看成绩。';
     try {
       const response = await fetch(endpoint.toString(), {
         method: 'GET', headers, redirect: 'manual', signal: deadline,
       });
       status = response.status;
       contentType = response.headers.get('content-type') || '';
-      if ([401, 403, 301, 302, 303, 307, 308].includes(status)) return fail(login, true);
+      if (status === 403) return fail(denied, false, true);
+      if ([401, 301, 302, 303, 307, 308].includes(status)) return fail(login, true);
       if (!response.ok) return fail(`核桃 OJ 第 ${page} 页请求失败（HTTP ${status}）。`);
       const text = await response.text();
       const html = text.trimStart().startsWith('<');
@@ -402,7 +406,8 @@ export async function fetchHtojTrainingStatus(rawBody: unknown): Promise<HtojPro
       if (html && !json) return fail('接口返回了网页。' + login, isProgress);
       const code = String(json?.errCode ?? json?.errcode ?? json?.code ?? json?.status);
       const message = json?.errMsg ?? json?.errmsg ?? json?.message ?? json?.msg ?? '';
-      if (['401', '403'].includes(code) || /登录|权限|unauthorized|forbidden/i.test(message)) {
+      if (code === '403' || /权限|forbidden/i.test(message)) return fail(denied, false, true);
+      if (code === '401' || /登录|unauthorized/i.test(message)) {
         return fail(login, true);
       }
       if (isProgress && (json?.errCode ?? json?.errcode) != null && code !== '0') {
