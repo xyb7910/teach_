@@ -362,7 +362,7 @@ export interface ExamSheetSource {
   levelName: string;
   name: string;
   mode: 'detailed' | 'summary';
-  origin: 'excel' | 'live' | 'sample';
+  origin: 'excel' | 'live' | 'snapshot' | 'sample';
   tid?: string;
   sourceUrl?: string;
   targetRate: number; // 0..1

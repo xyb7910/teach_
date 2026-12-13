@@ -100,12 +100,12 @@ function parseRateValue(v: unknown): number | null {
 const SUMMARY_ALIASES = {
   uid: ['学生id', '学生编号', '学员id', '学号', 'uid', 'id', 'student_id', 'studentid', '核桃id', '用户id'],
   name: ['学生姓名', '学员姓名', '姓名', 'name', '昵称', '用户名'],
-  solved: ['ac题数', '通过题数', '已做题数', '完成题数', '已完题数', 'ac', 'solved', '刷题数', '做题数'],
-  totalProblems: ['总题数', '题目总数', '题单题数', '应做题数', 'total_problems', 'totalproblems', '题目数'],
+  solved: ['已AC题数', 'ac题数', '通过题数', '已做题数', '完成题数', '已完题数', 'ac', 'solved', '刷题数', '做题数'],
+  totalProblems: ['题单总题数', '总题数', '题目总数', '题单题数', '应做题数', 'total_problems', 'totalproblems', '题目数'],
   score: ['总分', '得分', '成绩', '分数', 'score', 'total'],
   passRate: ['通过率', '正确率', 'ac率', '完成率', '达标率', 'pass_rate', 'ac_rate', 'rate'],
-  mockScore: ['模拟考成绩', '模拟分', '模拟成绩', '模考分', '模考成绩', 'mock_score'],
-  weakNote: ['薄弱知识点', '卡点题', '薄弱点', '错题', '备注', '说明', 'weak_note', 'remark'],
+  mockScore: ['最近模拟分', '模拟考成绩', '模拟分', '模拟成绩', '模考分', '模考成绩', 'mock_score'],
+  weakNote: ['薄弱点备注', '薄弱知识点', '卡点题', '薄弱点', '错题', '备注', '说明', 'weak_note', 'remark'],
 };
 
 function findHeaderCol(headers: string[], aliases: string[]): number {
@@ -128,6 +128,38 @@ function findHeaderCol(headers: string[], aliases: string[]): number {
  * 1) HTOJ per-problem Excel (*得分 / ai作弊 columns) -> mode: 'detailed'
  * 2) Generic exam progress summary Excel/CSV -> mode: 'summary'
  */
+// A roster can contain several rows for the same ID, one per competition.
+export async function parseExamSources(file: File, fallback: string, levels: ExamLevelDef[]) {
+  const book = await readFileAsWorkbook(file);
+  const sheet = book.Sheets[book.SheetNames.includes('成绩表') ? '成绩表' : book.SheetNames[0]];
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '' });
+  const isProject = (cell: unknown) => /^(比赛[／/]考级名称|比赛或考级名称|比赛名称|比赛项目|考级名称|竞赛项目|项目名称|考级等级)$/.test(cleanStr(cell));
+  const header = rows.slice(0, 10).findIndex(row => row.some(isProject));
+  const target = (name: string) => levels.find(l => l.name === name)?.targetRate ?? 0.8;
+  if (header < 0) return [await parseExamSheetFile(file, fallback, target(fallback))];
+
+  const column = rows[header].findIndex(isProject);
+  const groups = new Map<string, unknown[][]>();
+  for (const [offset, row] of rows.slice(header + 1).entries()) {
+    if (!row.some(c => cleanStr(c))) continue;
+    const label = cleanStr(row[column]);
+    if (!label) throw new Error(`第 ${header + offset + 2} 行缺少比赛项目，请补全后导入。`);
+    const key = label.replace(/\s/g, '').toLowerCase();
+    const name = levels.find(l => l.name.replace(/\s/g, '').toLowerCase() === key)?.name || label;
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name)!.push(row);
+  }
+  if (!groups.size) throw new Error('未找到比赛数据行。');
+  const result: ExamSheetSource[] = [];
+  for (const [name, records] of groups) {
+    const subset = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(subset, XLSX.utils.aoa_to_sheet([...rows.slice(0, header + 1), ...records]), '成绩表');
+    const part = new File([XLSX.write(subset, {type:'array', bookType:'xlsx'})], file.name.replace(/\.[^.]+$/, '.xlsx'));
+    result.push(await parseExamSheetFile(part, name, target(name)));
+  }
+  return result;
+}
+
 export async function parseExamSheetFile(
   file: File,
   levelName: string,
@@ -346,7 +378,7 @@ export function computeExamAnalytics(
 
     candidateLevels.forEach((lvName) => {
       const sheets = sheetsByLevel.get(lvName) || [];
-      const targetRate = levelDefMap.get(lvName)?.targetRate ?? sheets[0]?.targetRate ?? 0.8;
+      const targetRate = (sheets.length === 1 ? sheets[0].targetRate : levelDefMap.get(lvName)?.targetRate) ?? sheets[0]?.targetRate ?? 0.8;
 
       let solved = 0;
       let totalProblems = 0;
@@ -365,35 +397,11 @@ export function computeExamAnalytics(
 
       for (const sh of sheets) {
         if (sh.mode === 'detailed') {
-          hasDetailed = true;
           const rows = sheetDetailedByUid.get(sh.id)?.get(rs.student_id) || [];
+          if (!rows.length) continue;
+          hasDetailed = true;
           const pCount = sh.problems.length;
           totalProblems += pCount;
-
-          if (!rows.length) {
-            sh.problems.forEach((p) => {
-              stuckProblems.push({
-                sheetId: sh.id,
-                sheetName: sh.name,
-                levelName: lvName,
-                problemId: p.id,
-                problemTitle: p.title || p.id,
-                score: null,
-                status: '未提交',
-                isCheat: false,
-              });
-            });
-            sheetBreakdown.push({
-              sheetId: sh.id,
-              sheetName: sh.name,
-              mode: 'detailed',
-              solved: 0,
-              totalProblems: pCount,
-              acRate: 0,
-              score: 0,
-            });
-            continue;
-          }
 
           const bestScores: (number | null)[] = new Array(pCount).fill(null);
           const mergedCheats: boolean[] = new Array(pCount).fill(false);
@@ -469,9 +477,9 @@ export function computeExamAnalytics(
             score: shScore,
           });
         } else {
-          hasSummary = true;
           const rec = sheetSummaryByUid.get(sh.id)?.get(rs.student_id);
           if (rec) {
+            hasSummary = true;
             solved += rec.solved;
             totalProblems += rec.totalProblems;
             totalScore += rec.score ?? 0;
@@ -511,7 +519,7 @@ export function computeExamAnalytics(
 
       levelProgresses.push({
         levelName: lvName,
-        sheetCount: sheets.length,
+        sheetCount: sheetBreakdown.length,
         mode: hasDetailed && hasSummary ? 'mixed' : hasDetailed ? 'detailed' : 'summary',
         solved,
         totalProblems,
@@ -696,7 +704,7 @@ export function computeExamAnalytics(
   const activeLevelNames = new Set<string>();
   examSheets.forEach((sh) => activeLevelNames.add(sh.levelName));
   students.forEach((s) => {
-    if (s.primaryLevel) activeLevelNames.add(s.primaryLevel);
+    s.allMatchedLevels.forEach(name => activeLevelNames.add(name));
   });
 
   const presetOrder = new Map(allLevels.map((l, idx) => [l.name, idx]));
@@ -708,7 +716,7 @@ export function computeExamAnalytics(
 
   const levelStats: ExamLevelStats[] = sortedLevelNames.map((lvName) => {
     const sheets = sheetsByLevel.get(lvName) || [];
-    const targetRate = levelDefMap.get(lvName)?.targetRate ?? sheets[0]?.targetRate ?? 0.8;
+    const targetRate = (sheets.length === 1 ? sheets[0].targetRate : levelDefMap.get(lvName)?.targetRate) ?? sheets[0]?.targetRate ?? 0.8;
     const members = students.filter(
       (s) => s.primaryLevel === lvName || s.allMatchedLevels.includes(lvName)
     );
@@ -728,13 +736,14 @@ export function computeExamAnalytics(
     for (const sh of sheets) {
       if (sh.mode !== 'detailed') continue;
       const byUid = sheetDetailedByUid.get(sh.id) || new Map();
-      const denom = memberIds.size || 1;
+      const participants = [...memberIds].filter(id => byUid.has(id));
+      const denom = participants.length || 1;
       sh.problems.forEach((p: OjProblemDef, idx: number) => {
         let ac = 0;
         let partial = 0;
         let zero = 0;
         let none = 0;
-        memberIds.forEach((sid) => {
+        participants.forEach((sid) => {
           const rows = byUid.get(sid) || [];
           let best: number | null = null;
           for (const r of rows) {
@@ -754,8 +763,8 @@ export function computeExamAnalytics(
           partial,
           zero,
           none,
-          rosterCount: memberIds.size,
-          acRate: memberIds.size > 0 ? ac / denom : 0,
+          rosterCount: participants.length,
+          acRate: participants.length > 0 ? ac / denom : 0,
           stuckCount: partial + zero,
         });
       });
@@ -814,7 +823,30 @@ export function computeExamAnalytics(
   };
 }
 
-export function exportExamXlsx(analytics: ExamAnalyticsResult): void {
+export function computeExamScope(
+  roster: AnchoredRosterStudent[], sheets: ExamSheetSource[],
+  profiles: Record<string, StudentExamProfile>, notes: Record<string, StudentOjNote>,
+  levels: ExamLevelDef[], project: string, sourceId = ''
+) {
+  const sources = sheets.filter(sh => sh.levelName === project && (!sourceId || sh.id === sourceId));
+  const ids = new Set<string>();
+  for (const sh of sources) {
+    const rows = sh.mode === 'detailed' ? sh.detailedRecords : sh.summaryRecords;
+    for (const row of rows) ids.add(normalizeStudentId(row.uid));
+  }
+  const scopedProfiles: Record<string, StudentExamProfile> = {};
+  const members = roster.filter(({student_id: id}) => {
+    const profile = profiles[id] || DEFAULT_EMPTY_EXAM_PROFILE;
+    const enrolled = profile.primaryLevel === project || profile.enrolledLevels?.includes(project);
+    if (!ids.has(id) && (sourceId || !enrolled)) return false;
+    // Compute progress and risk in this project without changing the saved primary enrollment.
+    scopedProfiles[id] = {...profile, primaryLevel: project, enrolledLevels: []};
+    return true;
+  });
+  return computeExamAnalytics(members, sources, scopedProfiles, notes, levels);
+}
+
+export function exportExamXlsx(analytics: ExamAnalyticsResult, project = ''): void {
   const wb = XLSX.utils.book_new();
 
   // Sheet 1: 单人备考总览
@@ -826,7 +858,7 @@ export function exportExamXlsx(analytics: ExamAnalyticsResult): void {
     班级: s.class_id,
     学生ID: s.student_id,
     姓名: s.student_name,
-    主备考等级: s.primaryLevel || '未分配',
+    [project ? '统计项目' : '主备考等级']: s.primaryLevel || '未分配',
     全部关联等级: s.allMatchedLevels.join('、') || '—',
     备考状态: s.prepStatus,
     目标考期: s.targetExamDate || '—',
@@ -840,9 +872,9 @@ export function exportExamXlsx(analytics: ExamAnalyticsResult): void {
           : s.followUpUrgency === 'upcoming'
             ? '待跟进'
             : '未设置',
-    主等级AC题数: s.solved,
-    主等级总题数: s.totalProblems,
-    主等级达标率: `${(s.acRate * 100).toFixed(1)}%`,
+    [project ? '项目AC题数' : '主等级AC题数']: s.solved,
+    [project ? '项目总题数' : '主等级总题数']: s.totalProblems,
+    [project ? '项目达标率' : '主等级达标率']: `${(s.acRate * 100).toFixed(1)}%`,
     是否达标: s.isAttained ? '已达标' : '未达标',
     冲刺清单进度: s.sprintTotalCount > 0 ? `${s.sprintDoneCount}/${s.sprintTotalCount}` : '暂无',
     卡点题示例: s.stuckProblems
@@ -864,7 +896,7 @@ export function exportExamXlsx(analytics: ExamAnalyticsResult): void {
     考级等级: lv.levelName,
     导入题单数: lv.sheetCount,
     覆盖学员数: lv.assignedCount,
-    主备考人数: lv.primaryCount,
+    ...(project ? {} : {主备考人数: lv.primaryCount}),
     目标达标线: `${(lv.targetRate * 100).toFixed(0)}%`,
     已达标人数: lv.attainedCount,
     达标率: `${(lv.attainmentRate * 100).toFixed(1)}%`,
@@ -886,7 +918,7 @@ export function exportExamXlsx(analytics: ExamAnalyticsResult): void {
         班级: s.class_id,
         学生ID: s.student_id,
         姓名: s.student_name,
-        主备考等级: s.primaryLevel || '未分配',
+        [project ? '统计项目' : '主备考等级']: s.primaryLevel || '未分配',
         记录类型: '跟进日志',
         标签或状态: log.tag,
         内容: log.content,

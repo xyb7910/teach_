@@ -6,22 +6,23 @@ interface HtojBrowserSyncProps {
   value: string;
   onChange: (value: string) => void;
   currentTid?: string;
+  project?: string;
   onSync: (payload: NormalizedTrainingPayload) => void;
 }
 
-const linkKey = 'teach:htoj-saved-tids';
+const linkKey = (project?: string) => project ? 'teach:exam-tids:' + project : 'teach:htoj-saved-tids';
 
-function readLinks(): string[] {
+export function readLinks(project?: string): string[] {
   try {
-    const saved = JSON.parse(localStorage.getItem(linkKey) || '[]');
+    const saved = JSON.parse(localStorage.getItem(linkKey(project)) || '[]');
     return Array.isArray(saved) ? saved.filter(id => typeof id === 'string' && /^\d{4,24}$/.test(id)) : [];
   } catch {
     return [];
   }
 }
 
-export function HtojBrowserSync({ onSync, value, onChange, currentTid }: HtojBrowserSyncProps) {
-  const [links, setLinks] = useState(readLinks);
+export function HtojBrowserSync({ onSync, value, onChange, currentTid, project }: HtojBrowserSyncProps) {
+  const [links, setLinks] = useState(() => readLinks(project));
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(false);
   const tid = extractTid(value);
@@ -37,7 +38,7 @@ export function HtojBrowserSync({ onSync, value, onChange, currentTid }: HtojBro
   function saveLinks(next: string[], message: string) {
     setLinks(next);
     try {
-      localStorage.setItem(linkKey, JSON.stringify(next));
+      localStorage.setItem(linkKey(project), JSON.stringify(next));
       setNotice(message);
     } catch {
       setNotice('当前浏览器无法保存链接，本次仍可使用。');
@@ -113,7 +114,7 @@ export function HtojBrowserSync({ onSync, value, onChange, currentTid }: HtojBro
       <div className="space-y-2 text-xs leading-5 text-slate-700">
         <fieldset disabled={Boolean(requestId) || loading} className="space-y-2 min-w-0">
           <label className="block font-semibold">
-            自定义题单链接或 TID
+            {project ? `「${project}」题单链接或 TID` : '自定义题单链接或 TID'}
             <input type="text" value={value} onChange={e => selectLink(e.target.value)}
               aria-invalid={invalid} placeholder="粘贴核桃 OJ 题单链接或数字 TID，留空可在扩展中任选"
               className="block w-full mt-1 rounded-lg border border-slate-300 bg-white p-2 font-normal disabled:opacity-60" />

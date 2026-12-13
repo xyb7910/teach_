@@ -26,15 +26,16 @@ import {
 } from '../types/dashboard';
 import type { DashboardStore } from '../hooks/useDashboardStore';
 import { escapeHtml, RISK_META } from '../utils/analytics';
-import { exportExamXlsx } from '../utils/examAnalytics';
+import { computeExamScope, exportExamXlsx } from '../utils/examAnalytics';
 import { downloadExamTemplateXlsx, exportAllDataXlsx } from '../utils/parsers';
 import { exportElementAsPng } from '../utils/exportImage';
+import { ExamSources } from './ExamSources';
 import { EChartBox } from './EChartBox';
 
 interface ExamTrainingViewProps {
   store: DashboardStore;
-  onOpenExamStudentDrawer: (studentId: string) => void;
-  onOpenExamUploadModal: (initialLevel?: string) => void;
+  onOpenExamStudentDrawer: (studentId: string, project?: string) => void;
+  onOpenExamUploadModal: (initialLevel?: string, syncTid?: string) => void;
   onOpenDataHub: () => void;
 }
 
@@ -81,7 +82,18 @@ export function ExamTrainingView({
   const [exportingImg, setExportingImg] = useState<boolean>(false);
   const captureRef = useRef<HTMLDivElement | null>(null);
 
-  const { students, levelStats, outOfRosterAccounts, meta } = store.examAnalytics;
+  const { levelStats } = store.examAnalytics;
+  const project = levelFilter === 'all' || levelFilter === '__unassigned__' ? '' : levelFilter;
+  const [selectedSource, setSelectedSource] = useState('');
+  const sourceId = store.examSheets.find(sh => sh.id === selectedSource && sh.levelName === project)?.id || '';
+  useEffect(() => { if (selectedSource && !sourceId) setSelectedSource(''); }, [selectedSource, sourceId]);
+  const scope = useMemo(() => project
+    ? computeExamScope(store.anchoredRoster, store.examSheets, store.examProfiles, store.ojNotes, store.allExamLevels, project, sourceId)
+    : store.examAnalytics,
+    [project, sourceId, store.examAnalytics, store.anchoredRoster, store.examSheets, store.examProfiles, store.ojNotes, store.allExamLevels]);
+  const { students, outOfRosterAccounts, meta } = scope;
+  const overview = useMemo(() => new Map(store.examAnalytics.students.map(s => [s.student_id, s])), [store.examAnalytics]);
+
 
   const classes = useMemo(() => {
     const set = new Set(students.map((s) => s.class_id));
@@ -98,15 +110,15 @@ export function ExamTrainingView({
     if (
       levelFilter !== 'all' &&
       levelFilter !== '__unassigned__' &&
-      !levelStats.some((lv) => lv.levelName === levelFilter)
+      !store.allExamLevels.some(l => l.name === levelFilter) && !levelStats.some((lv) => lv.levelName === levelFilter)
     ) {
       setLevelFilter('all');
     }
-  }, [levelFilter, levelStats]);
+  }, [levelFilter, levelStats, store.allExamLevels]);
 
   const unassignedCount = useMemo(
-    () => students.filter((s) => !s.primaryLevel).length,
-    [students]
+    () => store.examAnalytics.students.filter((s) => !s.primaryLevel).length,
+    [store.examAnalytics]
   );
 
   // Scope students by class + level filter for charts and table
@@ -299,8 +311,8 @@ export function ExamTrainingView({
 
   // Determine which level's bottleneck problems to display in Chart 3
   const detailedLevels = useMemo(
-    () => levelStats.filter((lv) => lv.problemBottlenecks.length > 0),
-    [levelStats]
+    () => scope.levelStats.filter((lv) => lv.problemBottlenecks.length > 0),
+    [scope]
   );
 
   const activeBottleneckLevel = useMemo(() => {
@@ -397,7 +409,7 @@ export function ExamTrainingView({
       acRate: number;
       stuckCount: number;
     }[] = [];
-    levelStats.forEach((lv) => {
+    scope.levelStats.forEach((lv) => {
       if (levelFilter !== 'all' && levelFilter !== '__unassigned__' && lv.levelName !== levelFilter) {
         return;
       }
@@ -406,7 +418,7 @@ export function ExamTrainingView({
       });
     });
     return rows.sort((a, b) => a.acRate - b.acRate || b.stuckCount - a.stuckCount);
-  }, [levelStats, levelFilter]);
+  }, [scope, levelFilter]);
 
   const hasFilters =
     levelFilter !== 'all' ||
@@ -503,8 +515,8 @@ export function ExamTrainingView({
           <span className="hero-eyebrow">CONTEST & GRADING SPRINT</span>
           <h1 className="text-xl font-bold tracking-tight text-slate-900">比赛考级题单追踪</h1>
           <p className="text-xs text-slate-500 mt-1">
-            完课表基准 {meta.rosterCount} 人 · 已导入 {meta.sheetCount} 份等级题单 · 覆盖{' '}
-            {meta.activeLevelCount} 个考级/比赛等级
+            完课表基准 {store.anchoredRoster.length} 人 · 已导入 {store.examSheets.length} 份等级题单 · 覆盖{' '}
+            {levelStats.length} 个考级/比赛等级
             {meta.outOfRosterCount > 0 && ` · 表外账号已隔离 ${meta.outOfRosterCount} 条`}
           </p>
         </div>
@@ -560,7 +572,7 @@ export function ExamTrainingView({
           <button
             type="button"
             onClick={() => {
-              exportExamXlsx(store.examAnalytics);
+              exportExamXlsx(scope, project);
               store.showToast('比赛考级单人备考台账 Excel 已导出');
             }}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
@@ -580,12 +592,14 @@ export function ExamTrainingView({
         </div>
       </div>
 
-      {/* Onboarding Banner if roster exists but no exam sheets uploaded yet */}
+      <ExamSources store={store} project={project} sourceId={sourceId}
+        onProject={setLevelFilter} onSource={setSelectedSource} onOpen={onOpenExamUploadModal} />
+
       {meta.sheetCount === 0 && (
         <div className="bg-white border border-blue-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
             <h2 className="text-sm font-bold text-slate-900">
-              尚未导入比赛考级题单表格（当前完课表名册共 {meta.rosterCount} 名学员）
+              尚未导入比赛考级题单表格（当前完课表名册共 {store.anchoredRoster.length} 名学员）
             </h2>
             <p className="text-xs text-slate-600">
               您可以批量上传不同等级的核桃 OJ 逐题表或通用进度表，也可以绑定核桃 OJ 链接同步，或先在下方台账为每位学员单独设定主备考等级与跟进计划。
@@ -594,7 +608,7 @@ export function ExamTrainingView({
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => onOpenExamUploadModal()}
+              onClick={() => onOpenExamUploadModal(project || undefined)}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg cursor-pointer whitespace-nowrap"
             >
               <FolderPlus className="w-3.5 h-3.5" />
@@ -631,18 +645,18 @@ export function ExamTrainingView({
       {/* 6-Column KPI Strip */}
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">已分配备考学员</div>
+          <div className="text-xs text-slate-500">{project ? '当前范围学员' : '已分配备考学员'}</div>
           <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
             {meta.enrolledCount}
-            <span className="text-sm font-normal text-slate-400"> / {meta.rosterCount}</span>
+            <span className="text-sm font-normal text-slate-400"> / {store.anchoredRoster.length}</span>
           </div>
           <div className="mt-1 text-[11px] text-slate-500">
-            未分配等级 {unassignedCount} 人
+            {project ? project : `未分配等级 ${unassignedCount} 人`}
           </div>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">主等级刷题达标率</div>
+          <div className="text-xs text-slate-500">{project ? '当前项目达标率' : '主等级刷题达标率'}</div>
           <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-emerald-700">
             {(meta.attainmentRate * 100).toFixed(1)}%
           </div>
@@ -719,7 +733,7 @@ export function ExamTrainingView({
       {/* Level Switcher Strip */}
       <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center gap-2">
         <span className="text-xs font-semibold text-slate-500 mr-1 whitespace-nowrap">
-          考级等级：
+          比赛项目：
         </span>
 
         <button
@@ -731,7 +745,7 @@ export function ExamTrainingView({
               : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
           }`}
         >
-          全部等级 ({students.length})
+          全部项目 ({store.anchoredRoster.length})
         </button>
 
         {levelStats.map((lv) => {
@@ -1075,7 +1089,7 @@ export function ExamTrainingView({
                   <th className="py-2.5 px-2.5 whitespace-nowrap">学生 ID</th>
                   <th className="py-2.5 px-2.5 whitespace-nowrap">姓名 / 关联等级</th>
                   <th className="py-2.5 px-2.5 whitespace-nowrap">主备考等级</th>
-                  <th className="py-2.5 px-2.5 whitespace-nowrap min-w-[150px]">主等级刷题达标率</th>
+                  <th className="py-2.5 px-2.5 whitespace-nowrap min-w-[150px]">{project ? '当前项目达标率' : '主等级刷题达标率'}</th>
                   <th className="py-2.5 px-2.5 whitespace-nowrap">备考状态</th>
                   <th className="py-2.5 px-2.5 whitespace-nowrap">目标考期 / 倒计时</th>
                   <th className="py-2.5 px-2.5 whitespace-nowrap">下次跟进提醒</th>
@@ -1094,7 +1108,8 @@ export function ExamTrainingView({
                   filteredStudents.map((s) => {
                     const riskMeta = RISK_META[s.examRiskLevel];
                     const prepDef = EXAM_PREP_DEFS.find((d) => d.name === s.prepStatus);
-                    const extraLevels = s.allMatchedLevels.filter((lv) => lv !== s.primaryLevel);
+                    const enrollment = overview.get(s.student_id) || s;
+                    const extraLevels = enrollment.allMatchedLevels.filter((lv) => lv !== enrollment.primaryLevel);
                     return (
                       <tr key={s.student_id} className={`transition-colors ${getExamRowTone(s)}`}>
                         <td className="py-2.5 pl-4 pr-2 text-center">
@@ -1138,7 +1153,7 @@ export function ExamTrainingView({
                         <td className="py-2.5 px-2.5 whitespace-nowrap">
                           <button
                             type="button"
-                            onClick={() => onOpenExamStudentDrawer(s.student_id)}
+                            onClick={() => onOpenExamStudentDrawer(s.student_id, project)}
                             className="font-semibold text-slate-900 hover:text-blue-600 cursor-pointer text-left"
                           >
                             {s.student_name}
@@ -1153,7 +1168,7 @@ export function ExamTrainingView({
                         <td className="py-2.5 px-2.5 whitespace-nowrap">
                           <select
                             aria-label={`${s.student_name}主备考等级`}
-                            value={s.isPrimaryManual ? s.primaryLevel : ''}
+                            value={enrollment.isPrimaryManual ? enrollment.primaryLevel : ''}
                             onChange={(e) =>
                               store.updateStudentExamProfile(s.student_id, {
                                 primaryLevel: e.target.value,
@@ -1162,7 +1177,7 @@ export function ExamTrainingView({
                             className="h-7 px-2 text-xs bg-white/90 border border-slate-200 rounded-md text-slate-800 font-medium focus:border-blue-500 focus:outline-none max-w-[132px]"
                           >
                             <option value="">
-                              {s.primaryLevel ? `${s.primaryLevel}(自动)` : '未分配'}
+                              {enrollment.primaryLevel ? `${enrollment.primaryLevel}(自动)` : '未分配'}
                             </option>
                             {store.allExamLevels.map((lv) => (
                               <option key={lv.name} value={lv.name}>
@@ -1170,13 +1185,13 @@ export function ExamTrainingView({
                               </option>
                             ))}
                           </select>
-                          {s.levelProgresses.length > 1 && (
+                          {enrollment.levelProgresses.length > 1 && (
                             <div className="mt-1 flex flex-wrap gap-1 max-w-[170px]">
-                              {s.levelProgresses.map((lp) => (
+                              {enrollment.levelProgresses.map((lp) => (
                                 <button
                                   key={lp.levelName}
                                   type="button"
-                                  onClick={() => onOpenExamStudentDrawer(s.student_id)}
+                                  onClick={() => onOpenExamStudentDrawer(s.student_id, lp.levelName)}
                                   className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border cursor-pointer ${
                                     lp.isAttained
                                       ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
@@ -1254,7 +1269,7 @@ export function ExamTrainingView({
                                 <button
                                   key={lp.levelName}
                                   type="button"
-                                  onClick={() => onOpenExamStudentDrawer(s.student_id)}
+                                  onClick={() => onOpenExamStudentDrawer(s.student_id, lp.levelName)}
                                   className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border cursor-pointer ${
                                     lp.isAttained
                                       ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
@@ -1353,7 +1368,7 @@ export function ExamTrainingView({
                         <td className="py-2.5 pl-2.5 pr-4 text-right whitespace-nowrap">
                           <button
                             type="button"
-                            onClick={() => onOpenExamStudentDrawer(s.student_id)}
+                            onClick={() => onOpenExamStudentDrawer(s.student_id, project)}
                             className="px-2.5 py-1 text-xs font-semibold text-blue-700 bg-white border border-blue-200 hover:bg-blue-50 rounded-md cursor-pointer"
                           >
                             单独跟进

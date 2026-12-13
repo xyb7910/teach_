@@ -57,6 +57,7 @@ export default function App() {
   const [examUploadState, setExamUploadState] = useState<{
     open: boolean;
     initialLevel?: string;
+    syncTid?: string;
   }>({ open: false });
   const [drawerStudent, setDrawerStudent] = useState<{
     studentId: string;
@@ -85,7 +86,9 @@ export default function App() {
     []
   );
 
-  const openExamStudentDrawer = useCallback((studentId: string) => {
+  const [drawerProject, setDrawerProject] = useState('');
+  const openExamStudentDrawer = useCallback((studentId: string, project = '') => {
+    setDrawerProject(project);
     setDrawerProblemIdx(null);
     setDrawerStudent(null);
     setExamDrawerStudentId(studentId);
@@ -222,8 +225,8 @@ export default function App() {
           <ExamTrainingView
             store={store}
             onOpenExamStudentDrawer={openExamStudentDrawer}
-            onOpenExamUploadModal={(initialLevel) =>
-              setExamUploadState({ open: true, initialLevel })
+            onOpenExamUploadModal={(initialLevel, syncTid) =>
+              setExamUploadState({ open: true, initialLevel, syncTid })
             }
             onOpenDataHub={() => setDataHubOpen(true)}
           />
@@ -250,6 +253,7 @@ export default function App() {
 
       <ExamStudentDrawer
         studentId={examDrawerStudentId}
+        initialProject={drawerProject}
         store={store}
         onClose={() => setExamDrawerStudentId(null)}
         onJumpCourseDrawer={(sid) => openStudentDrawer(sid)}
@@ -275,6 +279,7 @@ export default function App() {
       <ExamSheetUploadModal
         open={examUploadState.open}
         initialLevel={examUploadState.initialLevel}
+        syncTid={examUploadState.syncTid}
         store={store}
         onClose={() => setExamUploadState({ open: false })}
       />

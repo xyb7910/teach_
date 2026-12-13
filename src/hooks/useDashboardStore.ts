@@ -925,7 +925,7 @@ export function useDashboardStore() {
   // --- Competition & Grading Exam actions ---
   const addCustomExamLevel = useCallback(
     (name: string, targetRate = 0.8) => {
-      const trimmed = name.trim().slice(0, 18);
+      const trimmed = name.trim();
       if (!trimmed) return false;
       if (allExamLevels.some((l) => l.name === trimmed)) {
         showToast(`等级「${trimmed}」已存在`);
@@ -995,7 +995,7 @@ export function useDashboardStore() {
       trainingUrlOrTid: string,
       targetRate = 0.8,
       overrideCreds?: { cookie?: string; token?: string; customApiUrl?: string }
-    ): Promise<{ ok: boolean; message: string }> => {
+    ): Promise<{ ok: boolean; message: string; authRequired?: boolean }> => {
       try {
         const resp = await fetch('/api/htoj/training-status', {
           method: 'POST',
@@ -1009,7 +1009,7 @@ export function useDashboardStore() {
         });
         const data = await resp.json();
         if (!resp.ok || !data.ok) {
-          return { ok: false, message: data.message || `同步失败（HTTP ${resp.status}）` };
+          return { ok: false, authRequired: resp.status === 401, message: data.message || `同步失败（HTTP ${resp.status}）` };
         }
         applyHtojExamPayload(data.payload, levelName, targetRate);
         return { ok: true, message: '同步成功' };

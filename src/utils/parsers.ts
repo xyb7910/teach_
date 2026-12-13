@@ -973,7 +973,7 @@ export async function parseOjExcelFile(file: File): Promise<OjTrainingSource> {
       if (reservedCols.has(c)) continue;
       const hs = h[c].trim();
       if (!hs || hs.includes('作弊')) continue;
-      if (/^([A-Za-z]{1,4}[-_]?\d{1,6}|第\d+题|题目?\d+|[A-Z])$/.test(hs)) {
+      if (/^P\d+\s+\S+/i.test(hs) || /^([A-Za-z]{1,4}[-_]?\d{1,6}|第\d+题|题目?\d+|[A-Z])$/.test(hs)) {
         let cheatCol = -1;
         if (c + 1 < h.length && String(h[c + 1] || '').includes('作弊')) cheatCol = c + 1;
         directFound.push({ id: hs, scoreCol: c, cheatCol });

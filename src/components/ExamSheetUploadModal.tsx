@@ -1,5 +1,5 @@
 import { HtojBrowserSync } from './HtojBrowserSync';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   FileSpreadsheet,
@@ -12,13 +12,14 @@ import {
 } from 'lucide-react';
 import type { ExamSheetSource } from '../types/dashboard';
 import type { DashboardStore } from '../hooks/useDashboardStore';
-import { guessExamLevelFromName, parseExamSheetFile } from '../utils/examAnalytics';
+import { guessExamLevelFromName, parseExamSources } from '../utils/examAnalytics';
 import { normalizeStudentId } from '../utils/parsers';
 
 interface ExamSheetUploadModalProps {
   open: boolean;
   store: DashboardStore;
   initialLevel?: string;
+  syncTid?: string;
   onClose: () => void;
 }
 
@@ -34,6 +35,7 @@ export function ExamSheetUploadModal({
   open,
   store,
   initialLevel,
+  syncTid,
   onClose,
 }: ExamSheetUploadModalProps) {
   const [activeTab, setActiveTab] = useState<'upload' | 'htoj'>('upload');
@@ -51,6 +53,7 @@ export function ExamSheetUploadModal({
   );
   const [htojTargetPct, setHtojTargetPct] = useState<number>(80);
   const [htojUrl, setHtojUrl] = useState<string>('');
+  const [ojId, setOjId] = useState('');
   const [showCreds, setShowCreds] = useState<boolean>(false);
   const [htojCookie, setHtojCookie] = useState<string>(store.liveSyncConfig.cookie || '');
   const [htojToken, setHtojToken] = useState<string>(store.liveSyncConfig.token || '');
@@ -70,6 +73,19 @@ export function ExamSheetUploadModal({
     });
     return Array.from(map.entries());
   }, [store.examSheets]);
+
+  useEffect(() => {
+    if (!open) return;
+    setStatusMsg(null);
+    setHtojUrl(syncTid || '');
+    setActiveTab(syncTid === undefined ? 'upload' : 'htoj');
+    setOjId('');
+    if (!initialLevel) setHtojLevel('');
+    if (initialLevel) {
+      setHtojLevel(initialLevel);
+      setHtojTargetPct(Math.round(100 * (store.allExamLevels.find(l => l.name === initialLevel)?.targetRate ?? 0.8)));
+    }
+  }, [open, initialLevel, syncTid]);
 
   if (!open) return null;
 
@@ -102,17 +118,16 @@ export function ExamSheetUploadModal({
           initialLevel && initialLevel !== 'all'
             ? initialLevel
             : guessExamLevelFromName(file.name, store.allExamLevels);
-        const lvDef = store.allExamLevels.find((l) => l.name === guessedLevel);
-        const defaultTarget = lvDef?.targetRate ?? 0.8;
-        const parsed = await parseExamSheetFile(file, guessedLevel, defaultTarget);
-        const counts = countMatchedInRoster(parsed);
-        nextItems.push({
-          tempId: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          fileName: file.name,
-          sheet: parsed,
-          matchedRosterCount: counts.matched,
-          rawRecordCount: counts.raw,
-        });
+        for (const parsed of await parseExamSources(file, guessedLevel, store.allExamLevels)) {
+          const counts = countMatchedInRoster(parsed);
+          nextItems.push({
+            tempId: parsed.id,
+            fileName: file.name,
+            sheet: parsed,
+            matchedRosterCount: counts.matched,
+            rawRecordCount: counts.raw,
+          });
+        }
       } catch (err) {
         errors.push(`${file.name}：${err instanceof Error ? err.message : '解析失败'}`);
       }
@@ -163,7 +178,23 @@ export function ExamSheetUploadModal({
 
   const handleConfirmImport = () => {
     if (!staged.length) return;
-    staged.forEach((item) => store.upsertExamSheet(item.sheet));
+    const known = new Set(store.allExamLevels.map(l => l.name));
+    const sourceKey = (sh: ExamSheetSource) => JSON.stringify([sh.levelName, sh.name, sh.mode]);
+    const existing = new Map(store.examSheets.filter(sh => sh.origin === 'excel').map(sh => [sourceKey(sh), sh.id]));
+    const keys = staged.map(item => sourceKey(item.sheet));
+    if (new Set(keys).size !== keys.length) {
+      setStatusMsg({type: 'err', text: '同一项目有同名的待导入文件，请移除重复项或重命名后导入。'});
+      return;
+    }
+    const replacements = keys.filter(key => existing.has(key)).length;
+    if (replacements && !window.confirm(`将更新 ${replacements} 份项目、名称和格式相同的表格，是否继续？`)) return;
+    for (const {sheet} of staged) {
+      if (!known.has(sheet.levelName)) {
+        store.addCustomExamLevel(sheet.levelName, sheet.targetRate);
+        known.add(sheet.levelName);
+      }
+      store.upsertExamSheet({...sheet, id: existing.get(sourceKey(sheet)) || sheet.id});
+    }
     const count = staged.length;
     setStaged([]);
     setStatusMsg({ type: 'ok', text: `成功导入 ${count} 份比赛考级题单，看板数据已实时更新。` });
@@ -176,6 +207,8 @@ export function ExamSheetUploadModal({
     const ok = store.addCustomExamLevel(name, Math.max(0.3, Math.min(1, newLevelTarget / 100)));
     if (ok) {
       setHtojLevel(name);
+      setHtojUrl('');
+      setOjId('');
       setNewLevelName('');
     }
   };
@@ -186,7 +219,7 @@ export function ExamSheetUploadModal({
       setStatusMsg({ type: 'err', text: '请输入核桃 OJ 题单链接或 TID。' });
       return;
     }
-    if (!htojToken.trim() && !store.liveSyncConfig.token.trim() && !store.liveSyncConfig.customApiUrl.trim()) {
+    if (!htojToken.trim() && !store.liveSyncConfig.token.trim()) {
       setStatusMsg({ type: 'err', text: '代理没有授权，请点击「使用当前浏览器登录」，再从扩展选择题单。' });
       return;
     }
@@ -197,6 +230,7 @@ export function ExamSheetUploadModal({
       url,
       Math.max(0.3, Math.min(1, htojTargetPct / 100)),
       {
+        customApiUrl: '',
         cookie: htojCookie || store.liveSyncConfig.cookie,
         token: htojToken || store.liveSyncConfig.token,
       }
@@ -213,7 +247,7 @@ export function ExamSheetUploadModal({
   const handleRefreshLiveSheet = async (sheet: ExamSheetSource) => {
     const ref = sheet.sourceUrl || sheet.tid;
     if (!ref) return;
-    if (!store.liveSyncConfig.token.trim() && !store.liveSyncConfig.customApiUrl.trim()) {
+    if (!store.liveSyncConfig.token.trim()) {
       setActiveTab('htoj');
       setHtojLevel(sheet.levelName);
       setHtojTargetPct(Math.round(sheet.targetRate * 100));
@@ -222,7 +256,7 @@ export function ExamSheetUploadModal({
       return;
     }
     setRefreshingId(sheet.id);
-    const res = await store.syncHtojExamSheet(sheet.levelName, ref, sheet.targetRate);
+    const res = await store.syncHtojExamSheet(sheet.levelName, ref, sheet.targetRate, {customApiUrl: ''});
     setRefreshingId(null);
     if (!res.ok) {
       setStatusMsg({ type: 'err', text: `${sheet.name} 刷新失败：${res.message}` });
@@ -243,7 +277,7 @@ export function ExamSheetUploadModal({
           <div>
             <h2 className="text-base font-bold text-slate-900">管理比赛考级题单与等级体系</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              支持一次上传多张不同等级表格（兼容核桃 OJ 逐题导出表与通用进度表），或绑定核桃 OJ 链接实时同步
+              支持按「比赛/考级名称」列拆分同一表格。没有项目列时，可在导入前指定归属。每个项目可保存多条 OJ 链接。
             </p>
           </div>
           <button
@@ -361,6 +395,9 @@ export function ExamSheetUploadModal({
                             onChange={(e) => updateStagedLevel(item.tempId, e.target.value)}
                             className="h-8 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-800 font-medium focus:border-blue-500 focus:outline-none"
                           >
+                            {!store.allExamLevels.some(l => l.name === item.sheet.levelName) && (
+                              <option value={item.sheet.levelName}>{item.sheet.levelName}（新项目）</option>
+                            )}
                             {store.allExamLevels.map((lv) => (
                               <option key={lv.name} value={lv.name}>
                                 {lv.name}
@@ -419,12 +456,16 @@ export function ExamSheetUploadModal({
                   <select
                     value={htojLevel}
                     onChange={(e) => {
+                      setOjId('');
                       setHtojLevel(e.target.value);
+                      setHtojUrl('');
+                      setStatusMsg(null);
                       const def = store.allExamLevels.find((l) => l.name === e.target.value);
                       if (def) setHtojTargetPct(Math.round(def.targetRate * 100));
                     }}
                     className="w-full h-9 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-800 focus:bg-white focus:border-blue-500 focus:outline-none"
                   >
+                    <option value="" disabled>请选择比赛项目</option>
                     {store.allExamLevels.map((lv) => (
                       <option key={lv.name} value={lv.name}>
                         {lv.name}
@@ -456,7 +497,41 @@ export function ExamSheetUploadModal({
                 </div>
               </div>
 
-              <HtojBrowserSync key={htojLevel} value={htojUrl} onChange={setHtojUrl} onSync={(payload) => {
+              {!htojLevel ? (
+                <p className="rounded-lg bg-blue-50 p-3 text-blue-800">先选择归属项目，再添加一份或多份题单。</p>
+              ) : <>
+              {store.ojSources.some(s => s.origin !== 'sample') && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <select aria-label="从 OJ 训练选择已有成绩" value={ojId} onChange={e => setOjId(e.target.value)}
+                    className="h-9 min-w-44 flex-1 rounded-lg border border-slate-200 px-2">
+                    <option value="">从 OJ 训练选择已有成绩</option>
+                    {store.ojSources.filter(s => s.origin !== 'sample').map(s =>
+                      <option key={s.id} value={s.id}>{s.name} · {s.records.length} 条</option>)}
+                  </select>
+                  <button type="button" disabled={!ojId} className="rounded-lg border px-3 py-2 text-blue-700 disabled:opacity-50"
+                    onClick={() => {
+                      const source = store.ojSources.find(s => s.id === ojId);
+                      if (!source) return;
+                      const live = source.origin === 'live' && source.tid;
+                      const sheet: ExamSheetSource = {
+                        id: live ? `exam_htoj_${htojLevel}_${source.tid}` : `exam_snapshot_${htojLevel}_${source.id}`,
+                        levelName: htojLevel, mode: 'detailed', name: source.name,
+                        origin: live ? 'live' : 'snapshot', updatedAt: source.updatedAt,
+                        tid: source.tid, sourceUrl: source.sourceUrl,
+                        targetRate: Math.max(0.3, Math.min(1, htojTargetPct / 100)),
+                        problems: source.problems, detailedRecords: source.records, summaryRecords: [],
+                      };
+                      const previous = store.examSheets.find(sh => sh.id === sheet.id);
+                      if (previous && Date.parse(previous.updatedAt) > Date.parse(sheet.updatedAt)) {
+                        setStatusMsg({type:'err', text:'比赛项目中已有更新的成绩，已保留原数据。'});
+                        return;
+                      }
+                      store.upsertExamSheet(sheet);
+                      setStatusMsg({type:'ok', text:`已导入「${htojLevel}」的 ${sheet.name}，匹配 ${countMatchedInRoster(sheet).matched} 人。`});
+                    }}>导入当前成绩</button>
+                </div>
+              )}
+              <HtojBrowserSync key={htojLevel} project={htojLevel} value={htojUrl} onChange={setHtojUrl} onSync={(payload) => {
                 store.applyHtojExamPayload(payload, htojLevel, Math.max(0.3, Math.min(1, htojTargetPct / 100)));
                 setHtojUrl(payload.sourceUrl);
                 setStatusMsg(null);
@@ -474,6 +549,7 @@ export function ExamSheetUploadModal({
                   </button>
               </div>
 
+              </>}
               {showCreds && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-slate-50 border border-slate-200 rounded-lg">
                   <div>
@@ -618,7 +694,7 @@ export function ExamSheetUploadModal({
                           <div className="min-w-0">
                             <div className="font-medium text-slate-800 truncate">{sh.name}</div>
                             <div className="text-[11px] text-slate-400 mt-0.5">
-                              {sh.mode === 'detailed'
+                              匹配 {countMatchedInRoster(sh).matched} 人 · {sh.mode === 'detailed'
                                 ? `逐题明细 · ${sh.problems.length} 题 · ${sh.detailedRecords.length} 条记录`
                                 : `通用汇总 · ${sh.summaryRecords.length} 条记录`}
                               {' · '}达标线 {Math.round(sh.targetRate * 100)}%

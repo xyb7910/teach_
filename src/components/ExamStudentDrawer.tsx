@@ -26,6 +26,7 @@ import type { ReminderDraft } from './ReminderCenter';
 
 interface ExamStudentDrawerProps {
   studentId: string | null;
+  initialProject?: string;
   store: DashboardStore;
   onClose: () => void;
   onJumpCourseDrawer?: (studentId: string) => void;
@@ -51,6 +52,7 @@ function addDaysIso(days: number): string {
 
 export function ExamStudentDrawer({
   studentId,
+  initialProject,
   store,
   onClose,
   onJumpCourseDrawer,
@@ -82,11 +84,11 @@ export function ExamStudentDrawer({
 
   useEffect(() => {
     if (!student) return;
-    setSelectedLevelTab(student.primaryLevel || student.levelProgresses[0]?.levelName || '');
+    setSelectedLevelTab(initialProject || student.primaryLevel || student.levelProgresses[0]?.levelName || '');
     setLogNextFollowDate('');
     setLogContent('');
     setNewTaskText('');
-  }, [student?.student_id]);
+  }, [student?.student_id, initialProject]);
 
   if (!studentId || !student) return null;
 
