@@ -40,23 +40,30 @@ export interface HtojProxyResult {
   body: Record<string, unknown>;
 }
 
-function extractTid(input: string): string | null {
+export function extractTid(input: string): string | null {
   const trimmed = String(input || '').trim();
   if (/^\d{4,24}$/.test(trimmed)) return trimmed;
-  try {
-    const parsed = new URL(trimmed);
-    if (!ALLOWED_HTOJ_HOSTS.has(parsed.hostname.toLowerCase())) {
-      return null;
-    }
-    const tid = parsed.searchParams.get('tid') || parsed.searchParams.get('id') || '';
-    if (/^\d{4,24}$/.test(tid)) return tid;
-    const pathMatch = parsed.pathname.match(/(\d{6,24})/);
-    if (pathMatch) return pathMatch[1];
-  } catch {
-    const match = trimmed.match(/tid=(\d{4,24})/);
-    if (match) return match[1];
+  const parsed = validateAllowedUrl(trimmed);
+  if (!parsed || parsed.username || parsed.password || parsed.port) return null;
+  const tid = parsed.searchParams.get('tid') ?? parsed.searchParams.get('id');
+  if (tid !== null) return /^\d{4,24}$/.test(tid) ? tid : null;
+  return parsed.pathname.match(/\/(\d{4,24})(?:\/|$)/)?.[1] ?? null;
+}
+
+export function trainingStatusUrl(tid: string) {
+  return `https://htoj.com.cn/cpp/admin/training/status?tid=${tid}`;
+}
+
+export function parseTrainingLinks(text: string) {
+  const ids = new Set<string>();
+  let invalid = 0;
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const tid = extractTid(line.trim().replace(/^"([^"]*)"$/, '$1'));
+    if (tid) ids.add(tid);
+    else invalid++;
   }
-  return null;
+  return { ids: [...ids], invalid };
 }
 
 function validateAllowedUrl(rawUrl: string): URL | null {

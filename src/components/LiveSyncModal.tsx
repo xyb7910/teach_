@@ -13,6 +13,7 @@ interface LiveSyncModalProps {
 
 export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
   const [tab, setTab] = useState<'browser' | 'live' | 'json' | 'excel'>('browser');
+  const [browserUrl, setBrowserUrl] = useState('');
   const [trainingUrl, setTrainingUrl] = useState(store.liveSyncConfig.trainingUrl || DEFAULT_HTOJ_URL);
   const [customApiUrl, setCustomApiUrl] = useState(store.liveSyncConfig.customApiUrl || '');
   const [cookie, setCookie] = useState(store.liveSyncConfig.cookie || '');
@@ -77,6 +78,7 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
 
   const handleSaveAndSync = async () => {
     if (!token.trim() && !customApiUrl.trim()) {
+      setBrowserUrl(trainingUrl);
       setTab('browser');
       setFeedback({ type: 'err', text: '默认代理需要 Authorization。仅在核桃 OJ 网页登录时，请使用上方的浏览器扩展同步。' });
       return;
@@ -94,7 +96,7 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
     };
     const res = await store.syncHtojNow(nextCfg);
     if (res.ok) store.setLiveSyncConfig(nextCfg);
-    if (res.authRequired) setTab('browser');
+    if (res.authRequired) { setBrowserUrl(trainingUrl); setTab('browser'); }
     setFeedback({ type: res.ok ? 'ok' : 'err', text: res.message });
     if (res.ok) {
       setTimeout(onClose, 700);
@@ -228,7 +230,9 @@ export function LiveSyncModal({ open, store, onClose }: LiveSyncModalProps) {
         <div className="px-6 py-4 overflow-y-auto space-y-4 text-xs">
           {tab === 'browser' && (
             <HtojBrowserSync
-              tid={store.activeOjSource?.tid || extractTid(trainingUrl)}
+              currentTid={store.activeOjSource?.tid || extractTid(trainingUrl)}
+              value={browserUrl}
+              onChange={setBrowserUrl}
               onSync={(payload) => {
                 store.applyHtojOjPayload(payload);
                 setTrainingUrl(payload.sourceUrl);

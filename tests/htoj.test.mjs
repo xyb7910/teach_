@@ -66,3 +66,19 @@ test('distinguish rejected login from missing permission even when HTTP is 200',
     mock.mock.restore();
   }
 });
+
+test('custom training links retain large IDs and deduplicate file rows', async () => {
+  const { parseTrainingLinks, extractTid } = await import('../lib/htojProxy.ts');
+  const id = '123456789012345678901234';
+  assert.deepEqual(parseTrainingLinks([
+    '\uFEFF"' + id + '"',
+    'https://htoj.com.cn/cpp/admin/training/status?tid=' + id,
+    'https://www.htoj.com.cn/cpp/training/5678',
+    'https://htoj.com.cn/cpp/training?id=6789',
+    'https://htoj.com.cn.example.org/?tid=6789',
+    'abc', ''
+  ].join('\r\n')), { ids:[id, '5678', '6789'], invalid:2 });
+  for (const bad of ['123', id+'1', 'javascript:alert(1)?tid=5678', 'http://htoj.com.cn/?tid=5678', 'https://htoj.com.cn/?tid=5678x']) {
+    assert.equal(extractTid(bad), null);
+  }
+});

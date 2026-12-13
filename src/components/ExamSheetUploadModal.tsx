@@ -456,22 +456,13 @@ export function ExamSheetUploadModal({
                 </div>
               </div>
 
-              <HtojBrowserSync key={htojLevel} tid={htojUrl.match(/(?:tid=|^)(\d{4,24})/)?.[1]} onSync={(payload) => {
+              <HtojBrowserSync key={htojLevel} value={htojUrl} onChange={setHtojUrl} onSync={(payload) => {
                 store.applyHtojExamPayload(payload, htojLevel, Math.max(0.3, Math.min(1, htojTargetPct / 100)));
                 setHtojUrl(payload.sourceUrl);
                 setStatusMsg(null);
               }} />
 
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">核桃 OJ 题单链接或 TID</label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={htojUrl}
-                    onChange={(e) => setHtojUrl(e.target.value)}
-                    placeholder="例如：https://htoj.com.cn/cpp/admin/training/status?tid=22527066382336 或直接填 TID"
-                    className="flex-1 h-9 px-3 text-xs bg-slate-50 focus:bg-white border border-slate-200 focus:border-blue-500 rounded-lg text-slate-800 focus:outline-none"
-                  />
+              <div className="flex justify-end">
                   <button
                     type="button"
                     disabled={syncingHtoj}
@@ -481,7 +472,6 @@ export function ExamSheetUploadModal({
                     <RefreshCw className={`w-3.5 h-3.5 ${syncingHtoj ? 'animate-spin' : ''}`} />
                     {syncingHtoj ? '拉取中...' : '通过代理同步'}
                   </button>
-                </div>
               </div>
 
               {showCreds && (
