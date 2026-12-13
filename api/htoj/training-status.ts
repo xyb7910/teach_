@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { fetchHtojTrainingStatus } from '../../lib/htojProxy';
+import { fetchHtojTrainingStatus } from '../../lib/htojProxy.js';
 
 interface VercelRequest extends IncomingMessage {
   body?: unknown;
